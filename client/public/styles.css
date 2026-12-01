@@ -2691,3 +2691,26 @@ html[data-screen="event"] header {
   transform: none !important;
   border-color: rgba(244, 165, 29, 0.24) !important;
 }
+/* Suporte: perguntas frequentes */
+.support-faq {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.support-item {
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: rgba(241, 228, 212, 0.03);
+  padding: 12px 16px;
+}
+
+.support-item summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--cream);
+}
+
+.support-item p {
+  margin-top: 8px;
+}
