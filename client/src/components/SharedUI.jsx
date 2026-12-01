@@ -88,12 +88,41 @@ export function RulesPage() {
   );
 }
 
+const SUPPORT_FAQ = [
+  {
+    q: 'Onde eu coloco os prêmios?',
+    a: 'A aba Premiações aparece no menu quando o rank abre (25/12, às 00h de Brasília) ou para a administração. Até lá ela fica oculta.',
+  },
+  {
+    q: 'Esqueci minha senha. Como recupero?',
+    a: 'Se você entrou com Google ou Discord, use esse login. Para contas com senha, fale com a equipe de suporte para redefinir.',
+  },
+  {
+    q: 'Não consigo ver alguma aba.',
+    a: 'Algumas abas liberam em datas específicas. Confira o calendário e as regras antes de pedir ajuda.',
+  },
+  {
+    q: 'Achei um erro ou algo não carregou.',
+    a: 'Atualize a página. Se continuar, fale com a equipe informando o que você estava fazendo e, se possível, uma captura de tela.',
+  },
+];
+
 export function SupportPage() {
   return (
     <section className="glass hot">
       <p className="eyebrow">Atendimento</p>
       <h2>Suporte</h2>
-      <div id="support-bot-container" className="bot-slot" />
+      <p className="m">
+        Respostas rápidas para as dúvidas mais comuns. Se a sua não estiver aqui, fale com a equipe no canal de suporte do evento.
+      </p>
+      <div className="support-faq" id="support-faq">
+        {SUPPORT_FAQ.map((item) => (
+          <details key={item.q} className="support-item">
+            <summary>{item.q}</summary>
+            <p className="m">{item.a}</p>
+          </details>
+        ))}
+      </div>
     </section>
   );
 }
