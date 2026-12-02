@@ -80,3 +80,58 @@ test('saúde e autenticação sem sessão respondem sem consultar o banco', asyn
   assert.deepEqual(await (await fetch(`${origin}/auth/me`)).json(), { user: null });
   assert.equal((await fetch(`${origin}/api/event`)).status, 401);
 });
+
+test('cabeçalhos de segurança: CSP sem script inline genérico e sem permissões sensíveis', async () => {
+  const res = await fetch(`${origin}/`);
+  const csp = res.headers.get('content-security-policy');
+  assert.match(csp, /script-src 'self' 'sha256-[A-Za-z0-9+/=]+'/);
+  assert.doesNotMatch(csp, /script-src[^;]*'unsafe-inline'/);
+  assert.match(csp, /script-src-attr 'none'/);
+  assert.match(csp, /object-src 'none'/);
+  assert.match(csp, /frame-ancestors 'none'/);
+  assert.match(res.headers.get('permissions-policy'), /camera=\(\)/);
+  assert.equal(res.headers.get('x-powered-by'), null);
+});
+
+test('o hash da CSP corresponde ao roteador inline do portal', async () => {
+  const { createHash } = await import('node:crypto');
+  const res = await fetch(`${origin}/`);
+  const html = await res.text();
+  const inline = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const hash = createHash('sha256').update(inline).digest('base64');
+  assert.ok(res.headers.get('content-security-policy').includes(`'sha256-${hash}'`));
+});
+
+test('cadastro recusa senha curta ou gigante antes de tocar no banco', async () => {
+  for (const password of ['1234567', 'x'.repeat(201)]) {
+    const res = await fetch(`${origin}/auth/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Teste', email: 'teste@example.com', password }),
+    });
+    assert.equal(res.status, 400, `senha de ${password.length}`);
+    assert.equal((await res.json()).code, 'senha_curta');
+  }
+});
+
+test('POST de outra origem é bloqueado', async () => {
+  const res = await fetch(`${origin}/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'https://site-malicioso.example' },
+    body: JSON.stringify({ login: 'a', password: 'b' }),
+  });
+  assert.equal(res.status, 403);
+});
+
+test('painéis administrativos exigem login', async () => {
+  for (const path of ['/api/admin/dashboard', '/api/communities/thekingdom/admin/dashboard', '/api/admin/submissions']) {
+    const res = await fetch(`${origin}${path}`);
+    assert.equal(res.status, 401, path);
+  }
+});
+
+test('servidor conhece as 25 portas e valida as respostas dos jogos', async () => {
+  const { MISSION_META, validateMissionAnswer } = await import('../client/src/features/events/natal/adventScoring.js');
+  assert.equal(Object.keys(MISSION_META).length, 25);
+  for (let day = 1; day <= 25; day++) assert.equal(validateMissionAnswer(day, 'chute', false).ok, false, `dia ${day}`);
+});

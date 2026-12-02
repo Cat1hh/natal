@@ -2547,3 +2547,39 @@ html:not([data-community="ducks"]) .app-shell .sidebar .side-foot button:hover {
   opacity: 0.65;
   pointer-events: none;
 }
+/* =========================================================
+   AJUSTES DE 12/2026 (feedback da equipe)
+   ========================================================= */
+/* Hero do portal: só texto, centralizado, sem logo flutuante nem botões. */
+section.hero.hero-redesign > .container {
+  grid-template-columns: 1fr !important;
+  text-align: center !important;
+  max-width: 760px !important;
+}
+section.hero.hero-redesign .hero-subtitle { margin-inline: auto !important; }
+section.hero.hero-redesign .hero-copy h1.hero-title {
+  color: #fff;
+  font-family: 'Outfit', system-ui, sans-serif;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+  animation: none;
+}
+section.hero.hero-redesign .hero-title .neon-gradient-text { filter: none; }
+.hero-meta {
+  list-style: none;
+  padding: 0;
+  justify-content: center;
+  gap: 8px;
+}
+.hero-meta li {
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(167, 139, 250, 0.1);
+  border: 1px solid rgba(216, 166, 255, 0.2);
+  color: #cbbce3;
+  white-space: nowrap;
+}
+
+/* Perfil: o brilho da foto seguia a caixa quadrada do wrapper; agora acompanha o círculo. */
+.avatar-glass-wrapper { border-radius: 50%; background: transparent; }

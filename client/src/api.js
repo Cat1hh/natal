@@ -70,5 +70,9 @@ export const api = {
     req("/api/gallery", { method: "POST", body: JSON.stringify(payload) }),
   reviewGallery: (id, status) =>
     req(`/api/gallery/${id}`, { method: "PATCH", body: JSON.stringify({ status }) }),
+  adminSubmissions: (status = "pending") => req(`/api/admin/submissions?status=${status}`),
+  reviewSubmission: (id, action) =>
+    req(`/api/admin/submissions/${id}/${action}`, { method: "POST" }),
+  hideLetter: (id) => req(`/api/admin/letters/${id}`, { method: "DELETE" }),
   logout: () => req("/auth/logout", { method: "POST" }),
 };

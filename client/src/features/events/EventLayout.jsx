@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { AdminPanel } from './AdminPanel.jsx';
 import { Icon } from '../../icons.jsx';
 import { Avatar, CommunityTag, RulesPage, SupportPage } from '../../components/SharedUI.jsx';
 import {
@@ -126,6 +127,7 @@ export function EventLayout({
     ['suporte', 'support', 'Suporte'],
     ...(canSeePrizes ? [['premios', 'gift', 'Premiações']] : []),
     ['perfil', 'user', 'Perfil'],
+    ...(isAdmin ? [['admin', 'shield', 'Admin']] : []),
   ];
 
   const openMission = (m) => setModal({ t: 'mission', day: m.day });
@@ -170,6 +172,8 @@ export function EventLayout({
       <h2>Premiações · {commName}</h2>
       <Prizes pz={pz} done={missionsDone} />
     </section>
+  ) : activeTab === 'admin' && isAdmin ? (
+    <AdminPanel commName={commName} gallery={safeGallery} onReviewArt={onReviewArt} />
   ) : activeTab === 'perfil' ? (
     <Profile me={me} communityMeta={activeMeta} onLogout={onLogout} />
   ) : (
@@ -292,7 +296,6 @@ export function EventLayout({
                 <Avatar u={me?.user} />
                 <span className="uname">{me?.user?.name || 'Viajante'}</span>
                 <CommunityTag tag={commTag} theme={activeMeta?.theme} />
-                {me?.points != null && <span>· {me.points} pts</span>}
               </a>
             </div>
           </header>

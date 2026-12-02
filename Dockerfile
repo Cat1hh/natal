@@ -15,8 +15,9 @@ RUN apk upgrade --no-cache && rm -rf /usr/local/lib/node_modules/npm /opt/yarn-*
 ENV NODE_ENV=production PORT=3000
 WORKDIR /app
 COPY --from=dependencies --chown=node:node /app/node_modules ./node_modules
-COPY --chown=node:node package.json server.js db.js env.js missions.js ./
+COPY --chown=node:node package.json server.js db.js env.js missions.js admin.js ./
 COPY --chown=node:node client/src/routes.js ./client/src/routes.js
+COPY --chown=node:node client/src/features/events/natal/adventScoring.js ./client/src/features/events/natal/adventScoring.js
 COPY --from=frontend --chown=node:node /app/public ./public
 USER node
 EXPOSE 3000

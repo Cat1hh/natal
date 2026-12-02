@@ -225,23 +225,6 @@ export function TreePage({
           : 'Participantes da The Kingdom enviam diretamente pela VULPORA.'}
       </p>
 
-      {visible.length > 0 && (
-        <div className="letter-tags" aria-label="Enfeites e mensagens aprovadas">
-          {visible.map((l, idx) => (
-            <button
-              key={l.id ?? idx}
-              type="button"
-              className="letter-pill"
-              onClick={() => onOpen?.(l)}
-              title={`Ler mensagem de ${l.author || 'Anônimo'}`}
-            >
-              <Icon name="mail" size={14} />
-              <span>{l.author || 'Anônimo'}</span>
-            </button>
-          ))}
-        </div>
-      )}
-
       {!total && (
         <p className="m center">A árvore ainda aguarda os primeiros enfeites aprovados. Envie o seu!</p>
       )}
