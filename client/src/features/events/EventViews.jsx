@@ -464,11 +464,8 @@ function EventCountdownBanner({ ev, commName, commTag, commTheme, onBackToCommun
         {phase !== 'ended' && (
           <div
             aria-label="Cronômetro do evento"
-            style={{
-              display: 'flex',
-              gap: 10,
-              flexWrap: 'wrap',
-            }}
+            className="event-countdown"
+            style={{ '--count': timerBlocks.length }}
           >
             {timerBlocks.map(([label, value]) => (
               <div
@@ -541,7 +538,6 @@ export function Home({ me = {}, ev = {}, communityMeta, letters = [], onOpen, on
 
   const localDoneCount = Object.values(localProg.missions).filter((x) => x?.status === 'done').length;
   const missionsDone = Math.min(Math.max(me?.missionsDone || 0, localDoneCount), total);
-  const displayPoints = Math.max(me?.points || 0, localProg.points || 0);
 
   const todayIdx = Math.min(Math.max(today, 1), Math.max(missions.length, 1)) - 1;
   const m = enrichMission(
@@ -588,27 +584,6 @@ export function Home({ me = {}, ev = {}, communityMeta, letters = [], onOpen, on
           </p>
           <Tree letters={letters} isHeaven={isHeaven} onOpen={onOpen} />
 
-          {letters.length > 0 && (
-            <div className="letter-cards">
-              {letters.slice(0, 6).map((l, idx) => (
-                <button
-                  key={l.id ?? idx}
-                  type="button"
-                  className="letter-card"
-                  onClick={() => onOpen?.(l)}
-                >
-                  <span className="letter-seal">
-                    <Icon name="mail" size={14} />
-                  </span>
-                  <span className="letter-meta">
-                    <b className="uname">{l.author || 'Anônimo'}</b>
-                    <small>Toque para ler</small>
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-
           <div className="cta">
             <button className="btn red" onClick={onWrite}>
               <Icon name="mail" size={17} />
@@ -638,7 +613,7 @@ export function Home({ me = {}, ev = {}, communityMeta, letters = [], onOpen, on
             </div>
           </div>
           <p className="m center">
-            {`${displayPoints} pontos acumulados · ${missionsDone >= 3 ? 'Lembrança garantida!' : '3 aprovadas garantem lembrança'}`}
+            {missionsDone >= 3 ? 'Lembrança garantida!' : '3 aprovadas garantem lembrança'}
           </p>
           {m ? (
             <>
@@ -646,7 +621,6 @@ export function Home({ me = {}, ev = {}, communityMeta, letters = [], onOpen, on
                 Dia {m.day} · {m.title}
               </h3>
               <p className="m">{m.objective}</p>
-              {m.points != null && <p className="gain">+{m.points} pontos-base ({m.level})</p>}
               <button
                 className={`btn ${m.status === 'done' ? 'pine' : m.status === 'pending' ? 'bronze' : ''}`}
                 disabled={m.status === 'locked'}
@@ -773,11 +747,11 @@ export function Calendar({ ev = {}, communityMeta, onMission }) {
                 ]
                   .filter(Boolean)
                   .join(' ')}
-                aria-label={`Dia ${m.day}: ${m.title} (${m.level}, +${m.points} pts)${isLocked ? ' (bloqueado)' : ''}`}
+                aria-label={`Dia ${m.day}: ${m.title} (${m.level})${isLocked ? ' (bloqueado)' : ''}`}
                 title={
                   isLocked
                     ? `Dia ${m.day} · Libera em ${dayStr}/12 às 00:00 (Brasília)`
-                    : `Dia ${m.day} · ${m.title} (${m.level} · +${m.points} pts)`
+                    : `Dia ${m.day} · ${m.title} (${m.level})`
                 }
               >
                 <span className="adv-spot-day">{dayStr}</span>
@@ -1075,7 +1049,7 @@ export function MissionModal({ m, communityMeta, isHeaven: isHeavenProp, onSubmi
   return (
     <>
       <div className="who-name" style={{ marginBottom: 6 }}>
-        <span className="badge gold">{enriched.level} · +{enriched.points} pts base</span>
+        <span className="badge gold">{enriched.level}</span>
         <span className="badge">{isHeaven ? 'Heaven (Ducks)' : 'The Kingdom (Discord)'}</span>
         {enriched.errors > 0 && !done && (
           <span className="badge">Erros: {enriched.errors}/5</span>
@@ -1104,10 +1078,7 @@ export function MissionModal({ m, communityMeta, isHeaven: isHeavenProp, onSubmi
 
       {feedback?.status === 'done' && feedback.score && (
         <div className="paper" style={{ marginTop: 10, borderColor: 'rgba(244, 165, 29, 0.45)' }}>
-          <b>Concluído! +{feedback.score.totalEarned} pontos creditados</b>
-          <p className="m small" style={{ margin: '4px 0 0' }}>
-            Base: +{feedback.score.basePoints} · Data: +{feedback.score.dateBonus} · Rapidez: +{feedback.score.speedBonus} · 1ª tentativa: +{feedback.score.firstTryBonus}
-          </p>
+          <b>Atividade concluída!</b>
         </div>
       )}
 
@@ -1115,7 +1086,7 @@ export function MissionModal({ m, communityMeta, isHeaven: isHeavenProp, onSubmi
         <div className="paper" style={{ marginTop: 10, borderColor: 'rgba(244, 165, 29, 0.45)' }}>
           <b>Enviado para revisão da equipe!</b>
           <p className="m small" style={{ margin: '4px 0 0' }}>
-            Pontuação prevista após aprovação: <b>+{feedback.score.totalEarned} pts</b> (Base +{feedback.score.basePoints}, Data +{feedback.score.dateBonus}, Rapidez +{feedback.score.speedBonus}, 1ª tentativa +{feedback.score.firstTryBonus}).
+            A equipe vai conferir sua participação.
           </p>
         </div>
       )}
@@ -1142,7 +1113,6 @@ export function MissionModal({ m, communityMeta, isHeaven: isHeavenProp, onSubmi
           {done ? (
             <span className="badge pine">
               <Icon name="check" size={14} /> Atividade concluída
-              {enriched.earnedPoints ? ` (+${enriched.earnedPoints} pts)` : ''}
             </span>
           ) : (
             <span className="badge bronze">

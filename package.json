@@ -13,7 +13,8 @@
     "audit:deps": "npm audit --audit-level=low && npm --prefix client audit --audit-level=low",
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "test:database": "node scripts/test-database.mjs"
+    "test:database": "node scripts/test-database.mjs",
+    "test:bancada": "npm run build && node test/bancada.mjs"
   },
   "dependencies": {
     "@supabase/postgrest-js": "^2.119.2",

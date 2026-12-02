@@ -404,8 +404,8 @@
       cover: '#36194e',
       accentColor: '#a855f7',
       surfaceColor: '#160d29',
-      followers: ['luna', 'raven'],
-      following: ['luna']
+      followers: [],
+      following: []
     },
     communities: clone(DEFAULT_COMMUNITIES),
     events: [{
@@ -431,8 +431,10 @@
     state = JSON.parse(localStorage.getItem(KEY)) || clone(START);
     if (!Array.isArray(state.communities)) throw Error('Invalid');
     state.user = { ...clone(START.user), ...(state.user || {}) };
-    if (!Array.isArray(state.user.followers)) state.user.followers = ['luna', 'raven'];
-    if (!Array.isArray(state.user.following)) state.user.following = ['luna'];
+    // Luna e Raven eram seguidores de demonstração gravados no navegador; não são contas reais.
+    const DEMO_FOLLOWS = ['luna', 'raven', 'noah', 'mika'];
+    state.user.followers = (Array.isArray(state.user.followers) ? state.user.followers : []).filter(h => !DEMO_FOLLOWS.includes(h));
+    state.user.following = (Array.isArray(state.user.following) ? state.user.following : []).filter(h => !DEMO_FOLLOWS.includes(h));
     if (!Array.isArray(state.directoryUsers)) state.directoryUsers = clone(DEFAULT_MEMBERS);
     if (!Array.isArray(state.visitedCommunities)) state.visitedCommunities = [];
     if (!state.natalSystem || !Array.isArray(state.natalSystem.doors)) {
@@ -539,15 +541,6 @@
     if (!state.visitedCommunities.includes(c.id)) {
       state.visitedCommunities.push(c.id);
       c.members = (c.members || 0) + 1;
-      const commMembers = state.directoryUsers.filter(m => !m.isSelf && m.communities.includes(c.id));
-      const newFollower = commMembers.find(m => !state.user.followers.includes(m.handle));
-      if (newFollower) {
-        state.user.followers.push(newFollower.handle);
-        upsertSelfInDirectory(c.id);
-        setTimeout(() => {
-          toast(`${newFollower.name} (@${newFollower.handle}) começou a seguir você em ${c.name}!`);
-        }, 700);
-      }
       persist();
     }
   }
@@ -1569,7 +1562,7 @@
           <form id="form-auth" data-mode="${mode}" class="auth-form auth-form-animated">
             ${isRegister ? `<label>Nome de exibição<input name="name" required maxlength="50" placeholder="Seu nome mágico"></label>` : ''}
             <label>E-mail<input type="email" name="email" required placeholder="voce@universo.com"></label>
-            <label>Senha<input type="password" name="password" required minlength="6" placeholder="••••••••"></label>
+            <label>Senha<input type="password" name="password" required minlength="8" maxlength="200" placeholder="••••••••"></label>
             <div id="auth-error" class="auth-error" ${initialError ? '' : 'hidden'}>${esc(initialError)}</div>
             <button type="submit" class="auth-submit-button">
               <span class="auth-button-label">${isRegister ? 'Despertar conta ✦' : 'Entrar no portal ✦'}</span>
@@ -1601,43 +1594,17 @@
             <div class="hero-badge">
               <span class="badge-dot"></span> BETA 1.0 · UNIVERSOS INTERATIVOS
             </div>
-            <h1 class="shimmer-title">
+            <h1 class="hero-title">
               Cada comunidade merece um <span class="neon-gradient-text">universo único.</span>
             </h1>
             <p class="hero-subtitle">
               Explore os universos oficiais da Beta 1.0, personalize seu perfil e participe de eventos sazonais com a comunidade.
             </p>
-            <div class="hero-actions">
-              <a class="btn btn-primary btn-glow" href="${portalLink('comunidades')}">
-                ✦ Explorar comunidades
-              </a>
-              <a class="btn btn-outline" href="${authUser ? '#/perfil' : '#/cadastro'}">
-                ${authUser ? 'Meu perfil ↗' : 'Criar conta ↗'}
-              </a>
-            </div>
-            <div class="hero-meta">
-              <span>🍃 Design vivo</span>
-              <span class="meta-divider"></span>
-              <span>🌙 Ritmo natural</span>
-              <span class="meta-divider"></span>
-              <span>🔮 Perfis personalizáveis</span>
-            </div>
-          </div>
-
-          <div class="hero-art">
-            <div class="logo-orb-wrapper">
-              <div class="orb-ring ring-1"></div>
-              <div class="orb-ring ring-2"></div>
-              <img src="/assets/logo-vulpora.png" alt="VULPORA Logo" class="floating-logo">
-            </div>
-            <div class="float-note one">
-              <strong>The Kingdom & Heavem</strong>
-              <small>Comunidades ativas</small>
-            </div>
-            <div class="float-note two">
-              <strong>Eventos Vivos</strong>
-              <small>Liberação programada</small>
-            </div>
+            <ul class="hero-meta" aria-label="Destaques">
+              <li>🍃 Design vivo</li>
+              <li>🌙 Ritmo natural</li>
+              <li>🔮 Perfis personalizáveis</li>
+            </ul>
           </div>
         </div>
         <button class="motion-toggle" type="button" data-action="toggle-motion" aria-pressed="${motionPaused()}">
@@ -2813,18 +2780,83 @@
     );
   }
 
-  function admin(tab) {
-    const pending = state.requests.filter(r => r.status === 'em análise'), all = state.requests;
-    const schedule = resolveNatalSchedule();
-    const pendingOrnaments = state.natalSystem.treeOrnaments.filter(o => o.status === 'pendente').length;
-    let content = '';
-    if (tab === 'solicitacoes') content = `<div class="section-head"><div><span class="eyebrow">FILA ÚNICA</span><h2>Solicitações recebidas</h2><p>Revisão por um administrador autorizado, com registro de decisões.</p></div><span class="tag gold">${pending.length} pendentes</span></div><div class="card"><div class="table-scroll"><table class="data-table"><thead><tr><th>Solicitação</th><th>Tipo</th><th>Estado</th><th>Decisão</th></tr></thead><tbody>${all.map(r => `<tr><td><b>${esc(r.title)}</b><br><small>${esc(r.communityId || '—')}</small></td><td>${esc(r.type)}</td><td>${statusTag(r.status)}</td><td>${r.status === 'em análise' ? `<div class="row wrap"><button class="btn btn-primary btn-sm" data-action="decide-request" data-id="${attr(r.id)}" data-decision="aprovada">Aprovar</button><button class="btn btn-outline btn-sm" data-action="decide-request" data-id="${attr(r.id)}" data-decision="ajustes solicitados">Pedir ajustes</button></div>` : '—'}</td></tr>`).join('') || '<tr><td colspan="4">Ainda não há solicitações para analisar.</td></tr>'}</tbody></table></div></div>`;
-    else if (tab === 'comunidades') content = `<div class="section-head"><div><span class="eyebrow">PLATAFORMA</span><h2>Comunidades cadastradas</h2></div></div><div class="grid grid-2">${state.communities.map(c => `<div class="card"><div class="row between"><h3>${esc(c.name)}</h3>${statusTag(c.status)}</div><p>${esc(c.description)}</p><div class="row wrap"><a class="btn btn-outline btn-sm" href="${commLink(c.id)}">Abrir espaço</a><a class="btn btn-outline btn-sm" href="${manageLink(c.id)}">Gestão demo</a></div></div>`).join('')}</div>`;
-    else if (tab === 'auditoria') content = `<div class="section-head"><div><span class="eyebrow">RASTREABILIDADE</span><h2>Histórico de ações</h2><p>Registros das interações administrativas realizadas.</p></div></div><div class="card">${state.audit.map(x => `<div class="list-card"><strong>${esc(x.message)}</strong><p>${esc(x.actor || 'Equipe')} · ${fmtDate(x.date)}</p></div>`).join('') || '<p>Nenhuma ação registrada.</p>'}</div>`;
-    else content = `<div class="section-head"><div><span class="eyebrow">ADMINISTRAÇÃO VULPORA</span><h2>Central de controle</h2><p>Visão geral da equipe responsável pela plataforma e pelo Evento de Natal.</p></div></div><div class="grid grid-3 mb"><div class="card metric"><strong>${state.communities.length}</strong><span>Comunidades</span></div><div class="card metric"><strong>${pendingOrnaments}</strong><span>Enfeites pendentes</span></div><div class="card metric"><strong>${pending.length}</strong><span>Solicitações pendentes</span></div></div><div class="grid grid-2"><div class="card"><h3>🎄 Painel Admin · Natal 2026</h3><p>Status atual: <strong>${esc(schedule.label)}</strong>. Gerencie o bloqueio das fases, aprove enfeites da Árvore e edite os 25 dias.</p><a class="btn btn-primary btn-sm" href="${eventLink('natal-2026', 'admin')}">Abrir Painel do Natal ↗</a></div><div class="card"><h3>Fila de aprovações</h3><p>Reúna os pedidos e mantenha um histórico das decisões.</p><a class="btn btn-outline btn-sm" href="#/admin/solicitacoes">Analisar solicitações ↗</a></div></div>`;
-    const side = `<aside class="sidebar"><h3>VULPORA / Equipe</h3>${[['inicio', '◉ Visão geral'], ['solicitacoes', '☷ Solicitações'], ['comunidades', '♛ Comunidades'], ['auditoria', '◷ Auditoria']].map(([k, v]) => `<a class="${tab === k ? 'active' : ''}" href="#/admin/${k}">${v}</a>`).join('')}<a href="${eventLink('natal-2026', 'admin')}">🎄 Painel Admin Natal</a><hr><a href="#/perfil">← Meu perfil</a></aside>`;
+  /* Administração VULPORA: dados reais de /api/admin/dashboard (antes era uma demonstração local). */
+  const adminView = { data: null, error: '', loading: false, members: {}, query: '' };
+  async function adminApi(path, options = {}) {
+    const response = await fetch(path, {
+      credentials: 'same-origin',
+      ...options,
+      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    });
+    let body = {};
+    try { body = await response.json(); } catch {}
+    if (!response.ok) throw new Error(body.message || body.error || 'Não foi possível concluir a ação.');
+    return body;
+  }
+  async function loadAdmin() {
+    if (adminView.loading) return;
+    adminView.loading = true;
+    adminView.error = '';
+    try {
+      const q = adminView.query ? `?q=${encodeURIComponent(adminView.query)}` : '';
+      const data = await adminApi(`/api/admin/dashboard${q}`);
+      const members = {};
+      await Promise.all((data.communities || []).map(async c => {
+        try {
+          const d = await adminApi(`/api/communities/${encodeURIComponent(c.slug)}/admin/dashboard`);
+          members[c.slug] = d.members || [];
+        } catch { members[c.slug] = []; }
+      }));
+      adminView.data = data;
+      adminView.members = members;
+    } catch (err) {
+      adminView.error = err.message;
+    } finally {
+      adminView.loading = false;
+      if (/^#\/admin/.test(location.hash)) admin(location.hash.split('/')[2] || 'inicio');
+    }
+  }
+  const safeHttps = url => /^https:\/\//i.test(String(url || '')) ? url : '';
+  const admCommunityName = slug => adminView.data?.communities?.find(c => c.slug === slug)?.name || slug || '—';
 
-    content = `<div class="auth-orbit auth-orbit-one" style="top: 20%; left: -2%;"></div>` + content;
+  function admin(tab) {
+    const d = adminView.data;
+    if (!d && !adminView.loading && !adminView.error) loadAdmin();
+    const mod = d?.moderation || { submissions: [], gallery: [], letters: [] };
+    const pendingMembers = Object.entries(adminView.members).flatMap(([slug, list]) => list.filter(m => m.status === 'pending').map(m => ({ ...m, slug })));
+    const btn = (label, data, cls = 'btn-outline') => `<button type="button" class="btn ${cls} btn-sm" ${data}>${label}</button>`;
+    const modData = (kind, item, action) => `data-action="adm-moderate" data-kind="${kind}" data-id="${attr(item.id)}" data-slug="${attr(item.community)}" data-op="${action}"`;
+    let content = '';
+
+    if (!d) {
+      content = adminView.error
+        ? `<div class="card"><h3>Não foi possível carregar a administração</h3><p>${esc(adminView.error)}</p><button type="button" class="btn btn-primary btn-sm" data-action="adm-refresh">Tentar novamente</button></div>`
+        : `<div class="card"><p>Carregando dados da administração…</p></div>`;
+    } else if (tab === 'moderacao') {
+      const subs = mod.submissions.map(s => `<div class="list-card"><div class="row between wrap"><strong>Dia ${esc(s.day)} · usuário ${esc(s.user_id)}</strong><span class="tag">${esc(admCommunityName(s.community))}</span></div><p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(s.proof)}</p><small>${fmtDate(s.created_at)}</small><div class="row wrap mt">${btn('✓ Aprovar', modData('submissions', s, 'approve'), 'btn-primary')}${btn('✕ Recusar', modData('submissions', s, 'reject'))}</div></div>`).join('');
+      const art = mod.gallery.map(g => `<div class="list-card"><div class="row between wrap"><strong>${esc(g.title)}</strong><span class="tag">${esc(admCommunityName(g.community))}</span></div>${safeHttps(g.image_url) ? `<img src="${attr(g.image_url)}" alt="${attr(g.title)}" style="max-width:160px;border-radius:10px;margin:8px 0">` : ''}<p>${esc(g.author_name || 'Participante')}${g.message ? ` · ${esc(g.message)}` : ''}</p><div class="row wrap">${btn('✓ Aprovar', modData('gallery', g, 'approve'), 'btn-primary')}${btn('✕ Recusar', modData('gallery', g, 'reject'))}</div></div>`).join('');
+      const letters = mod.letters.map(l => `<div class="list-card"><div class="row between wrap"><span class="tag">${esc(admCommunityName(l.community))}</span></div><p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(l.text)}</p>${btn('Ocultar da árvore', modData('letters', l, 'hide'))}</div>`).join('');
+      content = `<div class="section-head"><div><span class="eyebrow">MODERAÇÃO</span><h2>Fila de moderação</h2><p>Comprovações das portas, artes da galeria e cartinhas de todas as comunidades. Cada decisão fica registrada na auditoria.</p></div>${btn('↻ Atualizar', 'data-action="adm-refresh"')}</div>
+        <div class="card mb"><h3>Comprovações pendentes (${mod.submissions.length})</h3>${subs || emptyState('Nenhuma comprovação aguardando análise.')}</div>
+        <div class="card mb"><h3>Artes pendentes (${mod.gallery.length})</h3>${art || emptyState('Nenhuma arte aguardando aprovação.')}</div>
+        <div class="card"><h3>Cartinhas publicadas (${mod.letters.length})</h3>${letters || emptyState('Nenhuma cartinha publicada.')}</div>`;
+    } else if (tab === 'solicitacoes') {
+      content = `<div class="section-head"><div><span class="eyebrow">FILA ÚNICA</span><h2>Pedidos de entrada</h2><p>Pessoas que pediram para entrar nas comunidades com entrada por aprovação.</p></div><span class="tag gold">${pendingMembers.length} pendentes</span></div><div class="card">${pendingMembers.map(m => `<div class="list-card"><div class="row between wrap"><strong>${esc(m.name)}</strong><span class="tag">${esc(admCommunityName(m.slug))}</span></div><small>${fmtDate(m.created_at)}</small><div class="row wrap mt">${btn('✓ Aceitar', `data-action="adm-member" data-slug="${attr(m.slug)}" data-user="${attr(m.userId)}" data-status="active"`, 'btn-primary')}${btn('✕ Recusar', `data-action="adm-member" data-slug="${attr(m.slug)}" data-user="${attr(m.userId)}" data-status="rejected"`)}</div></div>`).join('') || emptyState('Nenhum pedido de entrada pendente.')}</div>`;
+    } else if (tab === 'comunidades') {
+      content = `<div class="section-head"><div><span class="eyebrow">PLATAFORMA</span><h2>Comunidades cadastradas</h2></div></div><div class="grid grid-2">${(d.communities || []).map(c => { const list = adminView.members[c.slug] || []; return `<div class="card"><div class="row between"><h3>${esc(c.name)}</h3>${statusTag(c.status || 'ativa')}</div><p>${esc(c.description || c.subtitle || '')}</p><p><small>${list.filter(m => m.status === 'active').length} membros ativos · ${list.filter(m => m.status === 'pending').length} pedidos · ${list.filter(m => m.status === 'blocked').length} bloqueados</small></p><div class="row wrap"><a class="btn btn-outline btn-sm" href="${commLink(c.slug)}">Abrir espaço</a><a class="btn btn-outline btn-sm" href="/comunidade/${attr(c.slug)}/natal#admin">🎄 Painel do Natal</a></div></div>`; }).join('')}</div>`;
+    } else if (tab === 'usuarios') {
+      content = `<div class="section-head"><div><span class="eyebrow">CONTAS</span><h2>Usuários</h2><p>Busca pelos 50 cadastros mais recentes, por nome ou e-mail.</p></div></div><form id="form-adm-search" class="card mb row wrap"><input name="q" value="${attr(adminView.query)}" placeholder="Nome ou e-mail" maxlength="100" style="flex:1;min-width:180px"><button class="btn btn-primary btn-sm" type="submit">Buscar</button></form><div class="card"><div class="table-scroll"><table class="data-table"><thead><tr><th>ID</th><th>Nome</th><th>E-mail</th></tr></thead><tbody>${(d.users || []).map(u => `<tr><td>${esc(u.id)}</td><td>${esc(u.username)}</td><td>${esc(u.email || '—')}</td></tr>`).join('') || '<tr><td colspan="3">Nenhum usuário encontrado.</td></tr>'}</tbody></table></div></div>`;
+    } else if (tab === 'auditoria') {
+      content = `<div class="section-head"><div><span class="eyebrow">RASTREABILIDADE</span><h2>Histórico de ações</h2><p>As últimas 100 ações administrativas gravadas no banco.</p></div></div><div class="card">${(d.audit || []).map(x => `<div class="list-card"><strong>${esc(x.action)} · ${esc(x.entity_type)} #${esc(x.entity_id)}</strong><p>${esc(admCommunityName(x.community_slug))} · por ${esc(x.actor_id || 'sistema')} · ${fmtDate(x.created_at)}</p></div>`).join('') || emptyState('Nenhuma ação registrada.')}</div>`;
+    } else {
+      const st = d.stats || {};
+      content = `<div class="section-head"><div><span class="eyebrow">ADMINISTRAÇÃO VULPORA</span><h2>Central de controle</h2><p>Visão geral da plataforma e do Evento de Natal.</p></div>${btn('↻ Atualizar', 'data-action="adm-refresh"')}</div>
+        <div class="grid grid-3 mb"><div class="card metric"><strong>${esc(st.users ?? 0)}</strong><span>Usuários</span></div><div class="card metric"><strong>${esc(st.submissions ?? 0)}</strong><span>Comprovações pendentes</span></div><div class="card metric"><strong>${esc(st.gallery ?? 0)}</strong><span>Artes pendentes</span></div><div class="card metric"><strong>${esc(st.members ?? 0)}</strong><span>Membros ativos</span></div><div class="card metric"><strong>${esc(st.requests ?? 0)}</strong><span>Pedidos de entrada</span></div><div class="card metric"><strong>${(d.communities || []).length}</strong><span>Comunidades</span></div></div>
+        <div class="grid grid-2"><div class="card"><h3>Fila de moderação</h3><p>Aprove comprovações, artes e retire cartinhas impróprias de qualquer comunidade.</p><a class="btn btn-primary btn-sm" href="#/admin/moderacao">Abrir moderação ↗</a></div><div class="card"><h3>🎄 Painel do Natal</h3><p>Moderação por comunidade dentro do próprio evento.</p><div class="row wrap">${(d.communities || []).map(c => `<a class="btn btn-outline btn-sm" href="/comunidade/${attr(c.slug)}/natal#admin">${esc(c.name)}</a>`).join('')}</div></div></div>`;
+    }
+
+    const tabs = [['inicio', '◉ Visão geral'], ['moderacao', '⚑ Moderação'], ['solicitacoes', '☷ Pedidos de entrada'], ['comunidades', '♛ Comunidades'], ['usuarios', '☺ Usuários'], ['auditoria', '◷ Auditoria']];
+    const side = `<aside class="sidebar"><h3>VULPORA / Equipe</h3>${tabs.map(([k, v]) => `<a class="${tab === k ? 'active' : ''}" href="#/admin/${k}">${v}</a>`).join('')}<hr><a href="#/perfil">← Meu perfil</a></aside>`;
     layoutPortal(`<div class="container">${crumbs([['Portal', portalLink('inicio')], ['Administração', null]])}<div class="workspace">${side}<div class="content-panel">${content}</div></div></div>`);
   }
 
@@ -3346,6 +3378,7 @@
   document.addEventListener('submit', e => {
     const form = e.target; if (!form.matches('form')) return;
     e.preventDefault();
+    if (form.id === 'form-adm-search') { adminView.query = String(formData(form).q || '').trim().slice(0, 100); loadAdmin(); return; }
     if (form.id === 'form-word') {
       const word = ['RAPOSA', 'EVENTO', 'COMUNIDADE'][gameState.round], answer = formData(form).answer.trim().toUpperCase();
       if (answer === word) { gameState.correct++; toast('Resposta correta!'); } else toast(`A resposta era ${word}.`);
@@ -3357,6 +3390,25 @@
   document.addEventListener('click', async e => {
     const button = e.target.closest('[data-action]'); if (!button) return;
     const act = button.dataset.action;
+
+    if (act === 'adm-refresh') { adminView.data = null; loadAdmin(); return; }
+    if (act === 'adm-moderate' || act === 'adm-member') {
+      button.disabled = true;
+      try {
+        const slug = encodeURIComponent(button.dataset.slug);
+        if (act === 'adm-moderate') {
+          await adminApi(`/api/communities/${slug}/admin/moderation/${encodeURIComponent(button.dataset.kind)}/${encodeURIComponent(button.dataset.id)}`, { method: 'POST', body: JSON.stringify({ action: button.dataset.op }) });
+        } else {
+          await adminApi(`/api/communities/${slug}/admin/members/${encodeURIComponent(button.dataset.user)}`, { method: 'PATCH', body: JSON.stringify({ status: button.dataset.status }) });
+        }
+        toast('Decisão registrada.');
+        loadAdmin();
+      } catch (err) {
+        button.disabled = false;
+        toast(err.message);
+      }
+      return;
+    }
 
     if (act === 'natal-nav') {
       const tab = button.dataset.tab;

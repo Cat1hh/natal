@@ -1,17 +1,30 @@
 import { envLoaded } from './env.js';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import express from 'express';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import cookieParser from 'cookie-parser';
-import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import supabase from './db.js';
 import * as missionsMod from './missions.js';
 import { getFrontendEntry, normalizeAppPath } from './client/src/routes.js';
+import { MISSION_META, validateMissionAnswer } from './client/src/features/events/natal/adventScoring.js';
+import { createAdminRouter, createAdminStore } from './admin.js';
 
-const { MISSIONS, PRIZES, MILESTONES } = missionsMod;
+const { PRIZES, MILESTONES } = missionsMod;
+
+// As 25 portas seguem o mesmo catálogo do evento React: antes o servidor só conhecia 3 dias
+// e recusava qualquer envio a partir do Dia 4. Jogos são validados aqui também, para que
+// o resultado não dependa só do navegador.
+const LEVEL_POINTS = { Fácil: 20, Média: 35, Difícil: 50 };
+const MISSIONS = Array.from({ length: 25 }, (_, i) => {
+  const meta = MISSION_META[i + 1];
+  return [`Desafio do Dia ${i + 1}`, 'Conclua a atividade do dia na VULPORA.', LEVEL_POINTS[meta.level] ?? 20, meta.needsReview ? 'review' : 'game'];
+});
+const MISSION_POINTS = MISSIONS.map((m) => m[2]);
+const MAX_PROOF = 4000;
 
 const DEFAULT_COMMUNITY = 'thekingdom';
 const PROD_DOMAIN = 'vulpora.com.br';
@@ -253,6 +266,9 @@ function isUserAdmin(u) {
   );
 }
 
+// Limita o custo do scrypt: senhas enormes não devem travar o processo.
+const MAX_PASSWORD = 200;
+
 function hashPassword(password) {
   const salt = randomBytes(16).toString('hex');
   const hash = scryptSync(password, salt, 64).toString('hex');
@@ -260,7 +276,7 @@ function hashPassword(password) {
 }
 
 function verifyPassword(password, stored) {
-  if (!stored || !stored.includes(':')) return false;
+  if (!stored || !stored.includes(':') || password.length > MAX_PASSWORD) return false;
   try {
     const [salt, key] = stored.split(':');
     const keyBuf = Buffer.from(key, 'hex');
@@ -268,6 +284,21 @@ function verifyPassword(password, stored) {
     return keyBuf.length === derived.length && timingSafeEqual(keyBuf, derived);
   } catch {
     return false;
+  }
+}
+
+const MAX_UPLOAD_BYTES = 3 * 1024 * 1024;
+// O tipo declarado no data URL vem do cliente; a assinatura dos bytes confirma que é mesmo uma imagem.
+function imageMatchesType(buffer, contentType) {
+  const head = buffer.subarray(0, 12);
+  const starts = (...bytes) => bytes.every((b, i) => head[i] === b);
+  switch (contentType) {
+    case 'image/png': return starts(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
+    case 'image/jpeg':
+    case 'image/jpg': return starts(0xff, 0xd8, 0xff);
+    case 'image/gif': return head.subarray(0, 6).toString('latin1') === 'GIF87a' || head.subarray(0, 6).toString('latin1') === 'GIF89a';
+    case 'image/webp': return head.subarray(0, 4).toString('latin1') === 'RIFF' && head.subarray(8, 12).toString('latin1') === 'WEBP';
+    default: return false;
   }
 }
 
@@ -465,13 +496,37 @@ app.use((req, res, next) => {
   next();
 });
 
+// O único script inline é o roteador de vulpora.html: libera só ele pelo hash, em vez de 'unsafe-inline'.
+function inlineScriptSources() {
+  for (const dir of [PUBLIC_DIR, CLIENT_PUBLIC_DIR]) {
+    try {
+      const html = readFileSync(path.join(dir, 'vulpora.html'), 'utf8');
+      const hashes = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+        .map((m) => `'sha256-${createHash('sha256').update(m[1]).digest('base64')}'`);
+      if (hashes.length) return hashes;
+    } catch {
+      // Sem acesso ao arquivo (Worker): mantém a política anterior.
+    }
+  }
+  return ["'unsafe-inline'"];
+}
+
+app.use((req, res, next) => {
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+  next();
+});
+
 app.use(
   helmet({
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", "'unsafe-inline'"],
-        scriptSrcAttr: ["'unsafe-inline'"],
+        scriptSrc: ["'self'", ...inlineScriptSources()],
+        scriptSrcAttr: ["'none'"],
+        objectSrc: ["'none'"],
+        baseUri: ["'self'"],
+        formAction: ["'self'"],
+        frameAncestors: ["'none'"],
         styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
         fontSrc: ["'self'", 'https://fonts.gstatic.com'],
         imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
@@ -492,7 +547,7 @@ app.use((req, res, next) => {
   if (!origin) return next();
   const currentOrigin = new URL(getBaseUrl(req)).origin;
   if (origin === currentOrigin) return next();
-  if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return next();
+  if (!PROD && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return next();
   return res.status(403).json({ error: 'origem_invalida' });
 });
 
@@ -543,6 +598,21 @@ app.use('/api', (req, res, next) => {
   }
   return res.status(401).json({ error: 'nao_autenticado' });
 });
+
+/* ---------- Painéis administrativos (plataforma e comunidade) ---------- */
+// O dono da comunidade fica fora de /api/me e da lista pública; só o painel administrativo lê.
+async function adminCommunities() {
+  const { data, error } = await supabase.from('communities').select('*').order('created_at', { ascending: true });
+  const rows = !error && Array.isArray(data) && data.length
+    ? data.map((row) => ({ ...mapCommunityRow(row), ownerUserId: row.owner_user_id ?? null }))
+    : Object.values(FALLBACK_COMMUNITIES).map((c) => ({ ...c, ownerUserId: null }));
+  return Object.fromEntries(rows.map((c) => [c.slug, c]));
+}
+app.use('/api', createAdminRouter({
+  store: createAdminStore(supabase, adminCommunities),
+  isPlatformAdmin: (user) => Boolean(user?.isAdmin),
+  missionPoints: MISSION_POINTS,
+}));
 
 /* ---------- Login com Discord (suporta /auth/* e /api/auth/*) ---------- */
 app.get(['/auth/discord', '/api/auth/discord'], (req, res) => {
@@ -818,12 +888,11 @@ const handleRegister = run(async (req, res) => {
       message: 'Informe um e-mail válido.',
     });
   }
-  if (password.length < 6) {
-    return res.status(400).json({
-      code: 'senha_curta',
-      error: 'A senha precisa ter pelo menos 6 caracteres.',
-      message: 'A senha precisa ter pelo menos 6 caracteres.',
-    });
+  if (password.length < 8 || password.length > MAX_PASSWORD) {
+    const message = password.length > MAX_PASSWORD
+      ? `A senha pode ter no máximo ${MAX_PASSWORD} caracteres.`
+      : 'A senha precisa ter pelo menos 8 caracteres.';
+    return res.status(400).json({ code: 'senha_curta', error: message, message });
   }
 
   const { data: exists } = await supabase.from('users').select('id').eq('email', email).maybeSingle();
@@ -1160,11 +1229,19 @@ app.post(
     if (existing) return res.status(409).json({ error: 'ja_concluida' });
 
     const verify = m[3];
-    if (verify === 'review') {
-      const proof = String(req.body?.proof ?? '').trim().slice(0, 500);
-      if (proof.length < 3) {
-        return res.status(400).json({ error: 'prova_obrigatoria', message: 'Descreva ou cole o link do que você fez.' });
+    const rawProof = String(req.body?.proof ?? '').trim();
+    if (rawProof.length > MAX_PROOF) {
+      return res.status(400).json({ error: 'prova_invalida', message: 'Resposta muito longa.' });
+    }
+    if (verify === 'review' || verify === 'game') {
+      const check = validateMissionAnswer(day, rawProof, community === 'heaven');
+      if (!check.ok) {
+        return res.status(400).json({ error: 'resposta_incorreta', message: check.reason || 'Resposta incorreta.' });
       }
+    }
+    if (verify === 'review') {
+      // A coluna submissions.proof aceita até 500 caracteres (sql/000_core.sql).
+      const proof = rawProof.slice(0, 500);
       const { data: curSub } = await supabase
         .from('submissions')
         .select('status')
@@ -1186,7 +1263,7 @@ app.post(
       return res.status(202).json({ status: 'pending' });
     }
 
-    if (!(await checks[verify](uid, community))) {
+    if (verify !== 'game' && !(await checks[verify](uid, community))) {
       return res.status(400).json({ error: 'requisito_pendente', message: checkMsg[verify] });
     }
     const points = await giveCompletion(uid, day, community);
@@ -1404,6 +1481,9 @@ app.post(
     const contentType = match[1];
     const ext = contentType.split('/')[1] === 'jpeg' ? 'jpg' : contentType.split('/')[1];
     const buffer = Buffer.from(match[2], 'base64');
+    if (!buffer.length || buffer.length > MAX_UPLOAD_BYTES || !imageMatchesType(buffer, contentType)) {
+      return res.status(400).json({ error: 'imagem_invalida', message: 'A imagem precisa ser PNG, JPG, WEBP ou GIF de até 3 MB.' });
+    }
     const filePath = `${community}/${req.user.id}/${Date.now()}-${randomBytes(4).toString('hex')}.${ext}`;
 
     const { error: upErr } = await supabase.storage
