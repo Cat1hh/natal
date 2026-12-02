@@ -123,6 +123,15 @@ test('POST de outra origem é bloqueado', async () => {
   assert.equal(res.status, 403);
 });
 
+test('entrar numa comunidade exige login', async () => {
+  const res = await fetch(`${origin}/api/communities/join`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ communityId: 'heaven' }),
+  });
+  assert.equal(res.status, 401);
+});
+
 test('painéis administrativos exigem login', async () => {
   for (const path of ['/api/admin/dashboard', '/api/communities/thekingdom/admin/dashboard', '/api/admin/submissions']) {
     const res = await fetch(`${origin}${path}`);

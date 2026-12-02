@@ -535,8 +535,24 @@
     return entry;
   }
 
+  // Registra a entrada no servidor uma vez por sessão, para a contagem de membros
+  // vir do banco e não só deste navegador.
+  const joinedOnServer = new Set();
+  function registerMembership(c) {
+    const slug = isHeavem(c) ? 'heaven' : isTheKingdom(c) ? 'thekingdom' : c.id;
+    if (joinedOnServer.has(slug)) return;
+    joinedOnServer.add(slug);
+    fetch('/api/communities/join', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ communityId: slug })
+    }).catch(() => joinedOnServer.delete(slug));
+  }
+
   function ensureUserInCommunity(c) {
     if (!authUser || !c) return;
+    registerMembership(c);
     upsertSelfInDirectory(c.id);
     if (!state.visitedCommunities.includes(c.id)) {
       state.visitedCommunities.push(c.id);

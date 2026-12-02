@@ -301,70 +301,62 @@ function enrichMission(m = {}, isHeaven = false, localMission = null) {
   };
 }
 
-/* Coordenadas (%) dos 25 botões para o calendário da The Kingdom */
+/* Coordenadas (%) dos 25 botões, medidas sobre calendario-natal.jpg (1254×1254) */
 const KINGDOM_HOTSPOTS = {
-  1:  { top: '1.5%',  left: '1.5%',  width: '17.5%', height: '18.2%' },
-  2:  { top: '1.5%',  left: '20.2%', width: '21.0%', height: '18.2%' },
-  3:  { top: '1.5%',  left: '42.4%', width: '38.0%', height: '18.2%' },
-  4:  { top: '1.5%',  left: '81.6%', width: '16.9%', height: '18.2%' },
-
-  5:  { top: '21.0%', left: '1.5%',  width: '21.0%', height: '18.2%' },
-  6:  { top: '21.0%', left: '23.7%', width: '8.2%',  height: '18.2%' },
-  7:  { top: '21.0%', left: '33.1%', width: '10.5%', height: '18.2%' },
-  8:  { top: '21.0%', left: '44.8%', width: '17.0%', height: '18.2%' },
-  9:  { top: '21.0%', left: '63.0%', width: '17.4%', height: '28.2%' },
-  10: { top: '21.0%', left: '81.6%', width: '16.9%', height: '18.2%' },
-
-  11: { top: '40.5%', left: '1.5%',  width: '19.5%', height: '18.2%' },
-  12: { top: '40.5%', left: '22.2%', width: '24.8%', height: '18.2%' },
-  13: { top: '40.5%', left: '48.2%', width: '13.6%', height: '18.2%' },
-  14: { top: '50.4%', left: '63.0%', width: '17.4%', height: '8.3%'  },
-  15: { top: '40.5%', left: '81.6%', width: '16.9%', height: '18.2%' },
-
-  16: { top: '60.0%', left: '1.5%',  width: '8.5%',  height: '18.2%' },
-  17: { top: '60.0%', left: '11.2%', width: '16.5%', height: '18.2%' },
-  18: { top: '60.0%', left: '28.9%', width: '14.7%', height: '18.2%' },
-  19: { top: '60.0%', left: '44.8%', width: '17.0%', height: '18.2%' },
-  20: { top: '60.0%', left: '63.0%', width: '17.4%', height: '18.2%' },
-  21: { top: '60.0%', left: '81.6%', width: '16.9%', height: '18.2%' },
-
-  22: { top: '79.5%', left: '1.5%',  width: '18.2%', height: '19.0%' },
-  23: { top: '79.5%', left: '20.9%', width: '17.8%', height: '19.0%' },
-  24: { top: '79.5%', left: '39.9%', width: '18.2%', height: '19.0%' },
-  25: { top: '79.5%', left: '59.3%', width: '39.2%', height: '19.0%' },
+  1:  { top: '1.2%', left: '1.2%', width: '17.8%', height: '18.7%' },
+  2:  { top: '1.2%', left: '20.1%', width: '17.8%', height: '18.7%' },
+  3:  { top: '1.2%', left: '39.0%', width: '41.2%', height: '18.7%' },
+  4:  { top: '1.2%', left: '81.3%', width: '17.5%', height: '18.7%' },
+  5:  { top: '21.1%', left: '1.0%', width: '21.6%', height: '19.3%' },
+  6:  { top: '21.1%', left: '23.6%', width: '7.8%', height: '19.3%' },
+  7:  { top: '21.1%', left: '32.5%', width: '11.0%', height: '19.0%' },
+  8:  { top: '21.1%', left: '44.3%', width: '16.8%', height: '19.0%' },
+  9:  { top: '21.1%', left: '61.2%', width: '19.7%', height: '28.0%' },
+  10: { top: '21.1%', left: '82.1%', width: '16.7%', height: '19.2%' },
+  11: { top: '40.7%', left: '1.0%', width: '19.9%', height: '18.4%' },
+  12: { top: '40.7%', left: '22.0%', width: '22.1%', height: '18.4%' },
+  13: { top: '41.1%', left: '45.1%', width: '16.3%', height: '17.9%' },
+  14: { top: '50.2%', left: '61.2%', width: '19.7%', height: '8.5%' },
+  15: { top: '41.1%', left: '81.7%', width: '17.1%', height: '18.0%' },
+  16: { top: '60.0%', left: '1.0%', width: '8.9%', height: '16.7%' },
+  17: { top: '60.0%', left: '10.9%', width: '17.0%', height: '17.0%' },
+  18: { top: '60.0%', left: '28.9%', width: '12.8%', height: '16.8%' },
+  19: { top: '60.0%', left: '42.8%', width: '18.5%', height: '16.7%' },
+  20: { top: '60.0%', left: '62.7%', width: '17.1%', height: '16.7%' },
+  21: { top: '60.0%', left: '80.6%', width: '18.2%', height: '16.7%' },
+  22: { top: '77.8%', left: '1.0%', width: '19.0%', height: '20.7%' },
+  23: { top: '77.8%', left: '20.9%', width: '17.9%', height: '20.7%' },
+  24: { top: '77.8%', left: '39.5%', width: '18.2%', height: '20.7%' },
+  25: { top: '78.1%', left: '58.6%', width: '40.2%', height: '20.4%' },
 };
 
-/* Coordenadas (%) exatas dos 25 botões para o calendário da Heaven */
+/* Coordenadas (%) dos 25 botões, medidas sobre calendario-natal-heaven.jpg (1254×1254) */
 const HEAVEN_HOTSPOTS = {
-  1:  { top: '1.5%',  left: '1.5%',  width: '19.0%', height: '18.2%' },
-  2:  { top: '1.5%',  left: '21.7%', width: '18.8%', height: '18.2%' },
-  3:  { top: '1.5%',  left: '41.7%', width: '38.8%', height: '18.2%' },
-  4:  { top: '1.5%',  left: '81.7%', width: '16.8%', height: '18.2%' },
-
-  5:  { top: '21.0%', left: '1.5%',  width: '19.0%', height: '18.2%' },
-  6:  { top: '21.0%', left: '21.7%', width: '8.5%',  height: '18.2%' },
-  7:  { top: '21.0%', left: '31.4%', width: '9.1%',  height: '18.2%' },
-  8:  { top: '21.0%', left: '41.7%', width: '18.8%', height: '18.2%' },
-  9:  { top: '21.0%', left: '61.7%', width: '18.8%', height: '28.0%' },
-  10: { top: '21.0%', left: '81.7%', width: '16.8%', height: '18.2%' },
-
-  11: { top: '40.5%', left: '1.5%',  width: '19.0%', height: '18.2%' },
-  12: { top: '40.5%', left: '21.7%', width: '18.8%', height: '18.2%' },
-  13: { top: '40.5%', left: '41.7%', width: '18.8%', height: '18.2%' },
-  14: { top: '50.3%', left: '61.7%', width: '18.8%', height: '8.4%'  },
-  15: { top: '40.5%', left: '81.7%', width: '16.8%', height: '18.2%' },
-
-  16: { top: '60.0%', left: '1.5%',  width: '9.0%',  height: '18.2%' },
-  17: { top: '60.0%', left: '11.7%', width: '17.8%', height: '18.2%' },
-  18: { top: '60.0%', left: '30.7%', width: '9.8%',  height: '18.2%' },
-  19: { top: '60.0%', left: '41.7%', width: '18.8%', height: '18.2%' },
-  20: { top: '60.0%', left: '61.7%', width: '18.8%', height: '18.2%' },
-  21: { top: '60.0%', left: '81.7%', width: '16.8%', height: '18.2%' },
-
-  22: { top: '79.5%', left: '1.5%',  width: '19.0%', height: '19.0%' },
-  23: { top: '79.5%', left: '21.7%', width: '18.8%', height: '19.0%' },
-  24: { top: '79.5%', left: '41.7%', width: '18.8%', height: '19.0%' },
-  25: { top: '79.5%', left: '61.7%', width: '36.8%', height: '19.0%' },
+  1:  { top: '3.6%', left: '3.2%', width: '17.5%', height: '16.8%' },
+  2:  { top: '3.6%', left: '22.5%', width: '17.1%', height: '17.0%' },
+  3:  { top: '3.6%', left: '40.9%', width: '37.9%', height: '17.0%' },
+  4:  { top: '3.6%', left: '80.6%', width: '16.1%', height: '17.0%' },
+  5:  { top: '22.0%', left: '3.2%', width: '17.4%', height: '17.5%' },
+  6:  { top: '22.0%', left: '22.2%', width: '7.5%', height: '17.1%' },
+  7:  { top: '22.2%', left: '31.5%', width: '7.8%', height: '16.9%' },
+  8:  { top: '22.2%', left: '41.1%', width: '17.5%', height: '17.1%' },
+  9:  { top: '22.2%', left: '60.4%', width: '17.7%', height: '26.6%' },
+  10: { top: '22.0%', left: '80.1%', width: '16.7%', height: '17.2%' },
+  11: { top: '41.0%', left: '3.2%', width: '17.6%', height: '16.7%' },
+  12: { top: '41.0%', left: '22.8%', width: '17.5%', height: '16.7%' },
+  13: { top: '41.0%', left: '41.8%', width: '16.8%', height: '16.7%' },
+  14: { top: '50.4%', left: '60.4%', width: '17.6%', height: '7.2%' },
+  15: { top: '41.0%', left: '80.1%', width: '16.6%', height: '16.7%' },
+  16: { top: '59.2%', left: '3.2%', width: '7.3%', height: '16.9%' },
+  17: { top: '59.3%', left: '11.9%', width: '17.6%', height: '16.8%' },
+  18: { top: '59.3%', left: '30.9%', width: '8.1%', height: '16.8%' },
+  19: { top: '59.3%', left: '40.6%', width: '17.5%', height: '16.7%' },
+  20: { top: '59.3%', left: '59.8%', width: '17.5%', height: '16.7%' },
+  21: { top: '59.3%', left: '78.8%', width: '17.9%', height: '16.8%' },
+  22: { top: '77.7%', left: '3.2%', width: '16.3%', height: '18.5%' },
+  23: { top: '77.7%', left: '21.2%', width: '16.7%', height: '18.5%' },
+  24: { top: '77.7%', left: '39.9%', width: '17.5%', height: '18.5%' },
+  25: { top: '77.7%', left: '58.9%', width: '37.8%', height: '18.5%' },
 };
 
 function EventCountdownBanner({ ev, commName, commTag, commTheme, onBackToCommunity }) {
@@ -585,9 +577,19 @@ export function Home({ me = {}, ev = {}, communityMeta, letters = [], onOpen, on
           <Tree letters={letters} isHeaven={isHeaven} onOpen={onOpen} />
 
           <div className="cta">
+            {letters.length > 0 && (
+              <button
+                type="button"
+                className="btn ghost"
+                onClick={() => onOpen?.(letters[Math.floor(Math.random() * letters.length)])}
+              >
+                <Icon name="sparkles" size={17} />
+                <span>Ler carta aleatória</span>
+              </button>
+            )}
             <button className="btn red" onClick={onWrite}>
               <Icon name="mail" size={17} />
-              <span>Escrever mensagem</span>
+              <span>Escrever carta</span>
             </button>
           </div>
         </section>

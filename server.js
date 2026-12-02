@@ -979,6 +979,55 @@ app.get(['/auth/me', '/api/auth/me'], (req, res) => {
   res.json({ user: formatPortalUser(req.user) });
 });
 
+// Conta os membros ativos de cada comunidade a partir de community_memberships.
+// A coluna communities.members_count nunca é atualizada, por isso não serve de fonte.
+async function countActiveMembers(slugs) {
+  const counts = new Map();
+  await Promise.all(
+    slugs.map(async (slug) => {
+      const { count, error } = await supabase
+        .from('community_memberships')
+        .select('user_id', { count: 'exact', head: true })
+        .eq('community_slug', slug)
+        .eq('status', 'active');
+      if (!error && typeof count === 'number') counts.set(slug, count);
+    })
+  );
+  return counts;
+}
+
+// Registra a entrada do usuário numa comunidade de entrada livre. Não altera quem
+// já está pendente, recusado ou bloqueado.
+app.post(
+  '/api/communities/join',
+  requireAuth,
+  run(async (req, res) => {
+    const slug = normalizeSlug(req.body?.communityId);
+    const all = await fetchAllCommunities();
+    const community = all[slug];
+    if (!community) return res.status(404).json({ error: 'Comunidade não encontrada.' });
+
+    const { data: existing } = await supabase
+      .from('community_memberships')
+      .select('status')
+      .eq('user_id', req.user.id)
+      .eq('community_slug', slug)
+      .maybeSingle();
+    if (existing?.status) return res.json({ ok: true, status: existing.status });
+
+    if ((community.entry || 'livre') !== 'livre') {
+      return res.status(403).json({ error: 'entrada_por_pedido', status: null });
+    }
+
+    const { error } = await supabase
+      .from('community_memberships')
+      .insert({ user_id: req.user.id, community_slug: slug, status: 'active' });
+    if (error && error.code !== '23505') throw error;
+    memoryMemberships.set(`${req.user.id}:${slug}`, 'active');
+    res.status(201).json({ ok: true, status: 'active' });
+  })
+);
+
 app.get(
   '/api/communities/public',
   run(async (req, res) => {
@@ -992,6 +1041,8 @@ app.get(
         .eq('user_id', req.user.id);
       (mRows || []).forEach((m) => dbMemberships.set(m.community_slug, m.status));
     }
+
+    const counts = await countActiveMembers(Object.keys(all));
 
     const list = Object.values(all).map((c) => {
       const key = req.user ? `${req.user.id}:${c.slug}` : null;
@@ -1007,7 +1058,7 @@ app.get(
         status: c.status || 'ativa',
         visibility: c.visibility || 'publica',
         entry: c.entry || 'livre',
-        members: c.members ?? 0,
+        members: counts.get(c.slug) ?? c.members ?? 0,
         membershipStatus,
         theme: c.visualTheme,
         modules: ['Mensagem de boas-vindas', 'Próximos eventos', 'Mural da comunidade'],
