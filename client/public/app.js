@@ -260,9 +260,11 @@
 
   function isEventAdmin(c = null) {
     if (!authUser) return false;
-    if (authUser.role === 'ADM' || authUser.role === 'ADMIN' || authUser.role === 'STAFF' || authUser.isAdmin) return true;
-    if (c && canManageCommunity(c.id)) return true;
-    return false;
+    if (isPlatformAdmin()) return true;
+    if (!c) return false;
+    if (managedCommunity(c.id)?.permissions?.moderation) return true;
+    const slug = communitySlugOf(c.id);
+    return adminAccess.events.some(e => e.slug === slug);
   }
 
   function resolveNatalSchedule() {
@@ -603,11 +605,10 @@
 
   const fmtDate = iso => {
     try {
-      return new Intl.DateTimeFormat('pt-BR', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Sao_Paulo' }).format(new Date(iso.includes('Z') ? iso : iso + '-03:00'));
+      return new Intl.DateTimeFormat('pt-BR', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Sao_Paulo' }).format(new Date(/(?:Z|[+-]\d\d:?\d\d)$/i.test(iso) ? iso : iso + '-03:00'));
     } catch { return esc(iso); }
   };
 
-  const activityReady = a => new Date() >= new Date((a.release || '2099-01-01T00:00') + '-03:00');
   const statusTag = s => `<span class="tag ${['ativa', 'publicado', 'aprovada', 'liberada', 'concluida'].includes(s) ? 'green' : ['recusada', 'suspensa', 'bloqueada'].includes(s) ? 'red' : 'gold'}">${esc(s)}</span>`;
   const iconButton = (action, label, extra = '') => `<button class="btn btn-outline btn-sm" data-action="${action}" ${extra}>${label}</button>`;
 
@@ -621,9 +622,32 @@
   }
 
   function isProtectedRoute(root) { return root === 'perfil' || root === 'gerenciar' || root === 'admin'; }
+  /* Acesso administrativo vem do servidor (/api/admin/access): Vulpora > comunidade > evento. */
+  const NO_ACCESS = { platform: false, communities: [], events: [] };
+  let adminAccess = NO_ACCESS;
+  async function loadAdminAccess() {
+    if (!authUser) { adminAccess = NO_ACCESS; return; }
+    try {
+      const data = await adminApi('/api/admin/access');
+      adminAccess = { platform: Boolean(data.platform), communities: data.communities || [], events: data.events || [] };
+    } catch (error) {
+      console.error('Não foi possível carregar os acessos administrativos:', error);
+      adminAccess = { ...NO_ACCESS, platform: authUser.role === 'ADM' };
+    }
+  }
+  const isPlatformAdmin = () => Boolean(authUser && (adminAccess.platform || authUser.role === 'ADM'));
+  function communitySlugOf(id) {
+    const c = getCommunity(id);
+    if (isTheKingdom(c)) return 'thekingdom';
+    if (isHeavem(c)) return 'heaven';
+    return String(c?.id || id || '').toLowerCase();
+  }
+  function managedCommunity(id) {
+    const slug = communitySlugOf(id);
+    return adminAccess.communities.find(c => c.slug === slug) || null;
+  }
   function canManageCommunity(id) {
-    const community = getCommunity(id);
-    return authUser?.role === 'ADM' || authUser?.role === 'ADMIN' || (authUser?.role === 'STAFF' && community?.ownerId === authUser.id);
+    return Boolean(authUser && (isPlatformAdmin() || managedCommunity(id)));
   }
 
   function guardRoute(root, id) {
@@ -641,7 +665,7 @@
       return false;
     }
     if (root === 'admin') {
-      if (authUser?.role === 'ADM' || authUser?.role === 'ADMIN' || authUser?.role === 'STAFF') return true;
+      if (isPlatformAdmin()) return true;
       toast('Acesso restrito à administração VULPORA.');
       location.hash = '#/perfil';
       return false;
@@ -2033,7 +2057,9 @@
             <a href="#/perfil" class="side-nav-item active">
               <span>✦</span> Meu Perfil
             </a>
-            ${(authUser?.role === 'ADM' || authUser?.role === 'ADMIN' || authUser?.role === 'STAFF') ? `<a href="#/admin/inicio" class="side-nav-item"><span>⚙</span> Administração</a>` : ''}
+            ${isPlatformAdmin() ? `<a href="#/admin/inicio" class="side-nav-item"><span>⚙</span> Administração</a>` : ''}
+            ${isPlatformAdmin() ? '' : adminAccess.communities.map(m => `<a href="${manageLink(m.slug)}" class="side-nav-item"><span>♛</span> Gerenciar ${esc(m.name)}</a>`).join('')}
+            ${isPlatformAdmin() ? '' : adminAccess.events.filter(ev => !adminAccess.communities.some(m => m.slug === ev.slug)).map(ev => `<a href="/comunidade/${attr(ev.slug)}/${attr(ev.eventId)}#admin" class="side-nav-item"><span>🛡️</span> Evento · ${esc(ev.name)}</a>`).join('')}
           </nav>
           <div class="sidebar-footer">
             <button type="button" class="btn-logout" data-action="logout">
@@ -2213,17 +2239,86 @@
     return demo.map(([name, n], i) => `<div class="rank-row"><span class="badge-num">${i + 1}</span><span class="avatar">${name[0]}</span><span>${name}</span><strong>${n} <small>pts</small></strong></div>`).join('');
   }
 
-  function sidebar(c, tab) {
-    let links = [['visao', '◉ Visão geral'], ['estudio', '✦ Estúdio visual'], ['eventos', '◇ Gerenciar eventos'], ['programacao', '◷ Programação'], ['equipe', '♙ Equipe e permissões'], ['solicitacoes', '☷ Solicitações']];
-    return `<aside class="sidebar"><h3>Gerenciar ${esc(c.name)}</h3>${links.map(([k, label]) => `<a href="${manageLink(c.id, k)}" class="${tab === k ? 'active' : ''}">${label}</a>`).join('')}<hr><a href="${commLink(c.id)}">↗ Ver site da comunidade</a><a href="#/perfil">← Meu perfil</a></aside>`;
+  /* Painel da comunidade: dados reais de /api/communities/:slug/admin/dashboard.
+     A função de cada pessoa (proprietário, administrador, editor, moderador) define o que aparece. */
+  const ROLE_LABELS = { owner: 'Proprietário', admin: 'Administrador', editor: 'Editor', moderator: 'Moderador' };
+  const EVENT_ROLE_LABELS = { admin: 'Admin do evento', moderator: 'Moderador do evento' };
+  const CREATED_EVENT_STATUS = { draft: 'Rascunho', upcoming: 'Em breve', live: 'Ao vivo', ended: 'Encerrado' };
+  const communityAdmin = { slug: null, data: null, error: '', loading: false };
+  const admBtn = (label, data, cls = 'btn-outline') => `<button type="button" class="btn ${cls} btn-sm" ${data}>${label}</button>`;
+
+  async function loadCommunityAdmin(slug) {
+    if (communityAdmin.loading) return;
+    communityAdmin.loading = true;
+    communityAdmin.error = '';
+    try {
+      const data = await adminApi(`/api/communities/${encodeURIComponent(slug)}/admin/dashboard`);
+      if (communityAdmin.slug === slug) communityAdmin.data = data;
+    } catch (err) {
+      if (communityAdmin.slug === slug) { communityAdmin.data = null; communityAdmin.error = err.message; }
+    } finally {
+      communityAdmin.loading = false;
+      if (location.hash.startsWith('#/gerenciar/')) route();
+    }
+  }
+
+  // Fila de moderação usada pelo painel Vulpora e pelo painel da comunidade.
+  function moderationQueue(mod, nameOf) {
+    const tag = slug => nameOf ? `<span class="tag">${esc(nameOf(slug))}</span>` : '';
+    const modData = (kind, item, action) => `data-action="adm-moderate" data-kind="${kind}" data-id="${attr(item.id)}" data-slug="${attr(item.community)}" data-op="${action}"`;
+    const subs = mod.submissions.map(s => `<div class="list-card"><div class="row between wrap"><strong>Dia ${esc(s.day)} · usuário ${esc(s.user_id)}</strong>${tag(s.community)}</div><p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(s.proof)}</p><small>${fmtDate(s.created_at)}</small><div class="row wrap mt">${admBtn('✓ Aprovar', modData('submissions', s, 'approve'), 'btn-primary')}${admBtn('✕ Recusar', modData('submissions', s, 'reject'))}</div></div>`).join('');
+    const art = mod.gallery.map(g => `<div class="list-card"><div class="row between wrap"><strong>${esc(g.title)}</strong>${tag(g.community)}</div>${safeHttps(g.image_url) ? `<img src="${attr(g.image_url)}" alt="${attr(g.title)}" style="max-width:160px;border-radius:10px;margin:8px 0">` : ''}<p>${esc(g.author_name || 'Participante')}${g.message ? ` · ${esc(g.message)}` : ''}</p><div class="row wrap">${admBtn('✓ Aprovar', modData('gallery', g, 'approve'), 'btn-primary')}${admBtn('✕ Recusar', modData('gallery', g, 'reject'))}</div></div>`).join('');
+    const letters = mod.letters.map(l => `<div class="list-card">${nameOf ? `<div class="row between wrap">${tag(l.community)}</div>` : ''}<p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(l.text)}</p>${admBtn('Ocultar da árvore', modData('letters', l, 'hide'))}</div>`).join('');
+    return `<div class="card mb"><h3>Comprovações pendentes (${mod.submissions.length})</h3>${subs || emptyState('Nenhuma comprovação aguardando análise.')}</div>
+      <div class="card mb"><h3>Artes pendentes (${mod.gallery.length})</h3>${art || emptyState('Nenhuma arte aguardando aprovação.')}</div>
+      <div class="card"><h3>Cartinhas publicadas (${mod.letters.length})</h3>${letters || emptyState('Nenhuma cartinha publicada.')}</div>`;
+  }
+
+  function manageTabs(perms) {
+    return [
+      ['visao', '◉ Visão geral', true],
+      ['estudio', '✦ Estúdio visual', perms.settings],
+      ['eventos', '◇ Eventos', true],
+      ['membros', '☺ Membros', perms.members],
+      ['equipe', '♙ Equipe e permissões', true],
+      ['moderacao', '⚑ Moderação', perms.moderation],
+      ['auditoria', '◷ Auditoria', perms.audit],
+    ].filter(([, , allowed]) => allowed);
+  }
+
+  function sidebar(c, tab, perms = {}) {
+    return `<aside class="sidebar"><h3>Gerenciar ${esc(c.name)}</h3>${manageTabs(perms).map(([k, label]) => `<a href="${manageLink(c.id, k)}" class="${tab === k ? 'active' : ''}">${label}</a>`).join('')}<hr><a href="${commLink(c.id)}">↗ Ver site da comunidade</a>${adminAccess.platform ? '<a href="#/admin/inicio">⚙ Painel Vulpora</a>' : ''}<a href="#/perfil">← Meu perfil</a></aside>`;
+  }
+
+  // Lista e formulário da equipe de um evento (quem modera só aquele evento).
+  function eventTeamBlock(d, eventId, perms) {
+    if (d.eventTeam === null) return `<p class="mini-note">Equipes de evento ainda não estão disponíveis: aplique a migração <code>sql/001_admin.sql</code> no banco.</p>`;
+    const team = (d.eventTeam || []).filter(m => m.event_id === eventId);
+    const rows = team.map(m => `<div class="row between wrap" style="padding:6px 0"><span>${esc(m.name)} · <small>${esc(EVENT_ROLE_LABELS[m.role] || m.role)}</small></span>${perms.team && String(m.userId) !== String(authUser?.id) ? admBtn('Remover', `data-action="cadm-event-team-remove" data-event="${attr(eventId)}" data-user="${attr(m.userId)}"`) : ''}</div>`).join('');
+    const taken = new Set(team.map(m => String(m.userId)));
+    const options = (d.members || []).filter(m => m.status === 'active' && !taken.has(String(m.userId)) && String(m.userId) !== String(authUser?.id));
+    const form = perms.team ? (options.length
+      ? `<form class="form-cadm-event-team row wrap mt" data-event="${attr(eventId)}"><select class="cadm-select" name="userId" required aria-label="Integrante">${options.map(m => `<option value="${attr(m.userId)}">${esc(m.name)}</option>`).join('')}</select><select class="cadm-select" name="role" aria-label="Função no evento"><option value="moderator">Moderador do evento</option><option value="admin">Admin do evento</option></select><button class="btn btn-primary btn-sm" type="submit">Adicionar</button></form>`
+      : `<p class="mini-note">Só membros ativos da comunidade podem entrar na equipe do evento.</p>`) : '';
+    return `<div class="mt"><strong>Equipe do evento</strong>${rows || '<p class="mini-note">Ninguém além da equipe da comunidade modera este evento.</p>'}${form}</div>`;
   }
 
   function manage(c, tab) {
     if (!c) { layoutPortal('<div class="container"><div class="empty">Comunidade não encontrada.</div></div>'); return; }
+    const slug = communitySlugOf(c.id);
+    if (communityAdmin.slug !== slug) Object.assign(communityAdmin, { slug, data: null, error: '' });
+    const d = communityAdmin.data;
+    if (!d && !communityAdmin.loading && !communityAdmin.error) loadCommunityAdmin(slug);
+    const perms = d?.permissions || managedCommunity(c.id)?.permissions || {};
+    if (d && !manageTabs(perms).some(([k]) => k === tab)) tab = 'visao';
+    const refresh = admBtn('↻ Atualizar', 'data-action="cadm-refresh"');
     let body = '';
-    const events = state.events.filter(e => e.communityId === c.id), req = state.requests.filter(r => r.communityId === c.id);
-    if (tab === 'visao') body = `<div class="section-head"><div><span class="eyebrow">PAINEL DE GESTÃO</span><h2>Olá, equipe ${esc(c.name)}!</h2><p>Gerencie seu espaço sem sair da experiência da comunidade.</p></div>${statusTag(c.status)}</div><div class="grid grid-3 mb"><div class="card metric"><strong>${c.members}</strong><span>Membros</span></div><div class="card metric"><strong>${events.length}</strong><span>Eventos criados</span></div><div class="card metric"><strong>${state.activities.filter(a => events.some(e => e.id === a.eventId)).length}</strong><span>Atividades programadas</span></div></div><div class="grid grid-2"><div class="card"><h3>Identidade visual</h3><p>Seu site público tem tema independente. Alterações no Estúdio são preparadas como rascunho e publicadas explicitamente.</p><a class="btn btn-primary btn-sm" href="${manageLink(c.id, 'estudio')}">Abrir Estúdio ↗</a></div><div class="card"><h3>Eventos e atividades</h3><p>Crie novos eventos, organize desafios e escolha o dia e horário de liberação de cada atividade.</p><a class="btn btn-outline btn-sm" href="${manageLink(c.id, 'eventos')}">Gerenciar eventos →</a></div></div>`;
-    else if (tab === 'estudio') {
+
+    if (!d) {
+      body = communityAdmin.error
+        ? `<div class="card"><h3>Não foi possível carregar o painel</h3><p>${esc(communityAdmin.error)}</p>${admBtn('Tentar novamente', 'data-action="cadm-refresh"', 'btn-primary')}</div>`
+        : `<div class="card"><p>Carregando o painel da comunidade…</p></div>`;
+    } else if (tab === 'estudio') {
       const session = studioFor(c), t = session.theme, mods = session.modules;
       const contrast = contrastRatio(t.accent, t.primary), ratio = contrast.toFixed(2), pass = contrast >= 4.5, ideal = contrast >= 7;
       const badge = pass ? 'Contraste adequado' : 'Contraste insuficiente';
@@ -2238,17 +2333,54 @@
  <section class="studio-panel"><div class="studio-panel-head"><span class="studio-step">02</span><div><h3>Textos e tipografia</h3><p>Escolha os títulos e a linguagem visual do espaço.</p></div></div><div class="form-grid"><div class="field"><label for="studio-font">Fonte do site</label><select id="studio-font" name="font"><option value="Georgia" ${t.font === 'Georgia' ? 'selected' : ''}>Clássica · Georgia</option><option value="Arial" ${t.font === 'Arial' ? 'selected' : ''}>Moderna · Arial</option><option value="Trebuchet" ${t.font === 'Trebuchet' ? 'selected' : ''}>Humanista · Trebuchet</option><option value="System" ${t.font === 'System' ? 'selected' : ''}>Sistema · Sem serifa</option></select></div><div class="field"><label for="studio-symbol">Emblema</label><input id="studio-symbol" name="symbol" maxlength="8" value="${attr(t.symbol)}" placeholder="✦"></div></div><div class="field"><label for="studio-hero">Título principal</label><input id="studio-hero" name="hero" maxlength="100" value="${attr(t.hero)}" placeholder="Dê boas-vindas ao seu universo"></div><div class="field"><label for="studio-subtitle">Subtítulo da capa</label><textarea id="studio-subtitle" name="subtitle" maxlength="220">${esc(t.subtitle)}</textarea></div></section>
  <section class="studio-panel"><div class="studio-panel-head"><span class="studio-step">03</span><div><h3>Imagem da capa</h3><p>Use uma imagem própria. A prévia mostra a mudança imediatamente.</p></div></div><div class="field"><label for="studio-cover">Enviar imagem</label><input id="studio-cover" type="file" name="coverFile" accept="image/png,image/jpeg,image/webp,image/gif"><small>PNG, JPG, WebP ou GIF de até 450 KB nesta demonstração. Armazenamento local.</small></div><button type="button" class="btn btn-outline btn-sm" data-action="studio-remove-cover" data-id="${attr(c.id)}">Remover imagem da capa</button></section>
  <div class="studio-save-row"><div class="studio-save-info"><strong>Alterações do Estúdio</strong><span>Veja antes de salvar. Publicar aplica o visual ao site da comunidade.</span></div><div class="row wrap"><button class="btn btn-outline" type="submit">Salvar rascunho</button><button type="button" class="btn btn-primary" data-action="publish-theme" data-id="${attr(c.id)}">Publicar alterações</button></div></div></form>
- <section class="studio-panel studio-modules"><div class="studio-panel-head"><span class="studio-step">04</span><div><h3>Blocos da página</h3><p>Organize as seções de acordo com as necessidades da comunidade.</p></div></div><div id="module-list">${mods.map((m, i) => `<div class="studio-module-row"><span class="module-number">${String(i + 1).padStart(2, '0')}</span><strong>${esc(m)}</strong><div class="row"><button class="module-action" type="button" aria-label="Subir ${attr(m)}" data-action="move-module" data-id="${attr(c.id)}" data-index="${i}" data-direction="-1" ${i === 0 ? 'disabled' : ''}>↑</button><button class="module-action" type="button" aria-label="Descer ${attr(m)}" data-action="move-module" data-id="${attr(c.id)}" data-index="${i}" data-direction="1" ${i === mods.length - 1 ? 'disabled' : ''}>↓</button><button class="module-action remove" type="button" aria-label="Remover ${attr(m)}" data-action="remove-module" data-id="${attr(c.id)}" data-index="${i}">×</button></div></div>`).join('') || emptyState('Nenhum bloco. Adicione o primeiro abaixo.')}</div><form id="form-module" data-id="${attr(c.id)}"><div class="field"><label>Adicionar módulo</label><select name="module"><option>Boas-vindas</option><option>Próximos eventos</option><option>Calendário de atividades</option><option>Galeria da comunidade</option><option>Ranking em destaque</option><option>Mural de avisos</option></select></div><button type="submit" class="btn btn-outline btn-sm">+ Adicionar à página</button></form></section></div>
+ <section class="studio-panel studio-modules"><div class="studio-panel-head"><span class="studio-step">04</span><div><h3>Blocos da página</h3><p>Organize as seções de acordo com as necessidades da comunidade.</p></div></div><div id="module-list">${mods.map((m, i) => `<div class="studio-module-row"><span class="module-number">${String(i + 1).padStart(2, '0')}</span><strong>${esc(m)}</strong><div class="row"><button class="module-action" type="button" aria-label="Subir ${attr(m)}" data-action="move-module" data-id="${attr(c.id)}" data-index="${i}" data-direction="-1" ${i === 0 ? 'disabled' : ''}>↑</button><button class="module-action" type="button" aria-label="Descer ${attr(m)}" data-action="move-module" data-id="${attr(c.id)}" data-index="${i}" data-direction="1" ${i === mods.length - 1 ? 'disabled' : ''}>↓</button><button class="module-action remove" type="button" aria-label="Remover ${attr(m)}" data-action="remove-module" data-id="${attr(c.id)}" data-index="${i}">×</button></div></div>`).join('') || emptyState('Nenhum bloco. Adicione o primeiro abaixo.')}</div><form id="form-module" data-id="${attr(c.id)}"><div class="field"><label>Adicionar módulo</label><select class="cadm-select" name="module"><option>Boas-vindas</option><option>Próximos eventos</option><option>Calendário de atividades</option><option>Galeria da comunidade</option><option>Ranking em destaque</option><option>Mural de avisos</option></select></div><button type="submit" class="btn btn-outline btn-sm">+ Adicionar à página</button></form></section></div>
  <aside class="studio-preview-column"><div class="studio-preview-shell"><div class="studio-preview-top"><div><span class="eyebrow">VISUALIZAÇÃO INSTANTÂNEA</span><h3>Seu site, enquanto você cria</h3></div><span class="tag green" id="studio-preview-status">Ao vivo</span></div><div class="device-switch" role="group" aria-label="Tamanho da prévia"><button class="device-button ${session.device === 'desktop' ? 'active' : ''}" data-action="studio-device" data-id="${attr(c.id)}" data-device="desktop" type="button">▣ Desktop</button><button class="device-button ${session.device === 'mobile' ? 'active' : ''}" data-action="studio-device" data-id="${attr(c.id)}" data-device="mobile" type="button">▯ Celular</button><button type="button" class="device-button" data-action="studio-full-preview" data-id="${attr(c.id)}">↗ Ampliar</button></div><div id="studio-device-wrap" class="studio-device-wrap ${session.device === 'mobile' ? 'is-mobile' : ''}"><div class="preview-window studio-live-preview" id="studio-preview-window" style="${cssTheme(t)}"><div class="preview-header"><h3 id="studio-preview-brand">${esc(t.symbol)} ${esc(c.name)}</h3><span class="preview-nav">Início &nbsp; Eventos &nbsp; Ranking</span></div><div class="preview-hero ${t.cover ? 'has-cover' : ''}" id="studio-preview-hero" ${t.cover ? `style="background-image:linear-gradient(#000b,#0009),url('${attr(t.cover)}')"` : ''}><span class="preview-eyebrow">BEM-VINDO A ${esc(c.name.toUpperCase())}</span><h2 id="studio-preview-title">${esc(t.hero)}</h2><p id="studio-preview-subtitle">${esc(t.subtitle)}</p><span class="preview-cta">Explorar eventos →</span></div><div class="preview-blocks" id="studio-preview-modules">${mods.map((m, i) => `<div class="preview-module-card"><span>SEÇÃO ${i + 1}</span><strong>${esc(m)}</strong></div>`).join('')}</div><div class="preview-footer">Criado com VULPORA</div></div></div><p class="preview-explainer">Esta prévia é temporária. <strong>Salvar rascunho</strong> guarda o trabalho; <strong>Publicar</strong> atualiza o site público.</p></div><div class="studio-tip"><strong>Controle de contraste</strong><p>A prévia ajusta automaticamente a cor dos textos principais para preservar a leitura em temas claros ou escuros. O destaque continua configurável.</p></div></aside></div>`;
-    } else if (tab === 'eventos') body = `<div class="section-head"><div><span class="eyebrow">CENTRAL DE EVENTOS</span><h2>Eventos de ${esc(c.name)}</h2><p>Os eventos nascem dentro da comunidade e têm páginas próprias.</p></div><button class="btn btn-primary btn-sm" data-action="create-event" data-id="${attr(c.id)}">+ Novo evento</button></div>${events.length ? events.map(e => `<article class="list-card"><div class="row between wrap"><div><span class="tag">${esc(e.symbol)} ${esc(e.type)}</span><h3 style="margin-top:12px">${esc(e.name)}</h3><p>${esc(e.description)}</p><small>${fmtDate(e.date)}</small></div><div class="row wrap">${statusTag(e.status)}<a class="btn btn-outline btn-sm" href="${eventLink(e.id)}">Abrir página</a>${e.status === 'rascunho' ? iconButton('submit-event', 'Enviar para aprovação', `data-id="${attr(e.id)}"`) : ''}</div></div></article>`).join('') : emptyState('Nenhum evento criado.')}<div class="card mt"><h3>Cronograma e liberações</h3><p>Defina o dia e horário exato em que cada atividade ou desafio será liberado para os membros do evento.</p><a class="btn btn-outline btn-sm" href="${manageLink(c.id, 'programacao')}">Ir para programação →</a></div>`;
-    else if (tab === 'programacao') body = `<div class="section-head"><div><span class="eyebrow">AUTOMAÇÃO DE EVENTOS</span><h2>Programação de atividades</h2><p>Planeje a liberação de desafios e atividades por data e horário.</p></div><button class="btn btn-primary btn-sm" data-action="add-activity" data-id="${attr(c.id)}">+ Programar atividade</button></div><div class="notice-box mb">Esta agenda mostra a disponibilidade calculada no navegador (fuso de São Paulo). No produto real, o bloqueio será validado por API e servidor, inclusive em links diretos.</div><div class="card"><h3>Agenda da comunidade</h3><div class="timeline">${state.activities.filter(a => events.some(e => e.id === a.eventId)).sort((a, b) => a.release.localeCompare(b.release)).map(a => { const e = getEvent(a.eventId); return `<div class="time-row"><div class="time-label"><strong>${fmtDate(a.release)}</strong>${esc(a.timezone || 'America/Sao_Paulo')}</div><div><b>${esc(a.title)}</b><div class="mini-note">${esc(e?.name || 'Evento')} · ${esc(a.type)}</div></div>${statusTag(activityReady(a) ? 'liberada' : 'programada')}</div>`; }).join('') || emptyState('Nenhuma atividade agendada.')}</div></div>`;
-    else if (tab === 'equipe') body = `<div class="section-head"><div><span class="eyebrow">ACESSO E PERMISSÕES</span><h2>Equipe da comunidade</h2><p>Gerencie integrantes e suas funções.</p></div><span class="tag gold">Acesso demo</span></div><div class="card mb"><h3>Integrantes atuais</h3>${c.team.map(t => `<div class="list-card"><div class="row between"><strong>${esc(t.name)}</strong><span class="tag">${esc(t.role)}</span></div></div>`).join('')}<form id="form-team" data-id="${attr(c.id)}"><div class="form-grid"><div class="field"><label>Nome do integrante (demo)</label><input name="name" maxlength="50" required placeholder="Ex.: Alex"></div><div class="field"><label>Função</label><select name="role"><option>Administrador</option><option>Organizador</option><option>Designer</option><option>Moderador</option><option>Membro</option></select></div></div><button class="btn btn-outline">Adicionar integrante fictício</button></form></div><div class="note">Papéis cadastrados aqui são apenas ilustrativos. O beta de produção exigirá convites reais, permissões por recurso e verificação no servidor.</div>`;
-    else if (tab === 'solicitacoes') body = `<div class="section-head"><div><span class="eyebrow">FLUXO DE APROVAÇÕES</span><h2>Minhas solicitações</h2><p>Acompanhe os pedidos enviados à equipe VULPORA.</p></div><a class="btn btn-outline btn-sm" href="${manageLink(c.id)}">Voltar ao painel</a></div><div class="card">${req.map(r => `<div class="list-card"><div class="row between"><strong>${esc(r.title)}</strong>${statusTag(r.status)}</div><small>${esc(r.type)}</small>${r.comment ? `<p>Comentário: ${esc(r.comment)}</p>` : ''}</div>`).join('') || emptyState('Nenhuma solicitação enviada.')}</div>`;
-    else body = emptyState('Seção não encontrada.');
+    } else if (tab === 'eventos') {
+      const eventCardAdmin = (title, statusLabel, eventId, extra = '') => `<div class="card mb"><div class="row between wrap"><h3>${esc(title)}</h3><span class="tag">${esc(statusLabel)}</span></div>${extra}${eventTeamBlock(d, eventId, perms)}</div>`;
+      const builtin = (d.builtinEvents || []).map(e => eventCardAdmin(e.title, CREATED_EVENT_STATUS[e.status] || e.status, e.id,
+        e.path && (perms.moderation || adminAccess.platform) ? `<div class="row wrap mt"><a class="btn btn-primary btn-sm" href="${attr(e.path)}#admin">🛡️ Abrir painel do evento</a></div>` : '')).join('');
+      const created = (d.events || []).map(e => eventCardAdmin(e.title, CREATED_EVENT_STATUS[e.status] || e.status, e.id,
+        `<p>${esc(e.description || '')}</p><small>Início: ${fmtDate(e.starts_at)}</small>${perms.events ? `<form class="form-cadm-event-status row wrap mt" data-event="${attr(e.id)}"><select class="cadm-select" name="status" aria-label="Situação do evento">${Object.entries(CREATED_EVENT_STATUS).map(([k, v]) => `<option value="${k}" ${k === e.status ? 'selected' : ''}>${v}</option>`).join('')}</select><button class="btn btn-outline btn-sm" type="submit">Salvar situação</button>${admBtn('Arquivar', `data-action="cadm-event-archive" data-event="${attr(e.id)}"`)}</form>` : ''}`)).join('');
+      const createForm = perms.events ? `<form id="form-cadm-event" class="card mb"><h3>Novo evento</h3><p class="mini-note">Rascunhos ficam só no painel. "Em breve", "Ao vivo" e "Encerrado" aparecem no site da comunidade.</p><div class="form-grid"><div class="field"><label for="cadm-event-title">Título</label><input id="cadm-event-title" name="title" required minlength="2" maxlength="90"></div><div class="field"><label for="cadm-event-start">Início (Brasília)</label><input id="cadm-event-start" type="datetime-local" name="startsAt" required></div><div class="field"><label for="cadm-event-status">Situação</label><select id="cadm-event-status" name="status">${Object.entries(CREATED_EVENT_STATUS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div></div><div class="field"><label for="cadm-event-desc">Descrição</label><textarea id="cadm-event-desc" name="description" maxlength="500" rows="3"></textarea></div><button class="btn btn-primary btn-sm" type="submit">Criar evento</button></form>` : '';
+      body = `<div class="section-head"><div><span class="eyebrow">CENTRAL DE EVENTOS</span><h2>Eventos de ${esc(c.name)}</h2><p>Abra o painel de cada evento e escolha quem modera só aquele evento.</p></div>${refresh}</div>${builtin}${createForm}${created || (perms.events ? '' : emptyState('Nenhum evento criado pelo painel.'))}`;
+    } else if (tab === 'membros') {
+      const memberBtn = (m, label, status, cls) => admBtn(label, `data-action="adm-member" data-slug="${attr(slug)}" data-user="${attr(m.userId)}" data-status="${status}"`, cls);
+      const group = (title, list, actions) => `<div class="card mb"><h3>${title} (${list.length})</h3>${list.map(m => `<div class="list-card"><div class="row between wrap"><strong>${esc(m.name)}</strong><small>${fmtDate(m.created_at)}</small></div><div class="row wrap mt">${actions(m)}</div></div>`).join('') || emptyState('Ninguém aqui.')}</div>`;
+      const by = status => (d.members || []).filter(m => m.status === status);
+      body = `<div class="section-head"><div><span class="eyebrow">MEMBROS</span><h2>Pedidos e membros</h2><p>Aceite pedidos de entrada e bloqueie quem não respeita as regras.</p></div>${refresh}</div>
+        ${group('Pedidos de entrada', by('pending'), m => memberBtn(m, '✓ Aceitar', 'active', 'btn-primary') + memberBtn(m, '✕ Recusar', 'rejected'))}
+        ${group('Membros ativos', by('active'), m => memberBtn(m, 'Bloquear', 'blocked'))}
+        ${group('Bloqueados e recusados', [...by('blocked'), ...by('rejected')], m => memberBtn(m, 'Reativar', 'active'))}`;
+    } else if (tab === 'equipe') {
+      const team = d.team || [];
+      const rows = team.map(m => {
+        const self = String(m.userId) === String(authUser?.id);
+        const editor = perms.team && !self
+          ? `<form class="form-cadm-team row wrap" data-user="${attr(m.userId)}"><select class="cadm-select" name="role" aria-label="Função de ${attr(m.name)}">${['admin', 'editor', 'moderator'].map(r => `<option value="${r}" ${r === m.role ? 'selected' : ''}>${ROLE_LABELS[r]}</option>`).join('')}<option value="revoked">Remover da equipe</option></select><button class="btn btn-outline btn-sm" type="submit">Salvar</button></form>`
+          : `<span class="tag">${esc(ROLE_LABELS[m.role] || m.role)}${self ? ' · você' : ''}</span>`;
+        return `<div class="list-card"><div class="row between wrap"><strong>${esc(m.name)}</strong>${editor}</div></div>`;
+      }).join('');
+      const inTeam = new Set(team.map(m => String(m.userId)));
+      const candidates = (d.members || []).filter(m => m.status === 'active' && !inTeam.has(String(m.userId)) && String(m.userId) !== String(d.community?.ownerUserId) && String(m.userId) !== String(authUser?.id));
+      const addForm = perms.team ? `<form id="form-cadm-team-add" class="card mb"><h3>Adicionar à equipe</h3>${candidates.length ? `<div class="row wrap"><select class="cadm-select" name="userId" required aria-label="Membro">${candidates.map(m => `<option value="${attr(m.userId)}">${esc(m.name)}</option>`).join('')}</select><select class="cadm-select" name="role" aria-label="Função"><option value="moderator">Moderador</option><option value="editor">Editor</option><option value="admin">Administrador</option></select><button class="btn btn-primary btn-sm" type="submit">Adicionar</button></div>` : '<p class="mini-note">Todos os membros ativos já estão na equipe.</p>'}</form>` : '';
+      body = `<div class="section-head"><div><span class="eyebrow">ACESSO E PERMISSÕES</span><h2>Equipe da comunidade</h2><p>Administradores fazem tudo; editores cuidam do visual e dos eventos; moderadores cuidam de membros e da moderação. Quem é da equipe modera também os eventos da comunidade.</p></div>${refresh}</div>
+        ${addForm}<div class="card"><h3>Integrantes (${team.length})</h3>${rows || emptyState('A equipe ainda não tem integrantes além do proprietário.')}</div>`;
+    } else if (tab === 'moderacao') {
+      body = `<div class="section-head"><div><span class="eyebrow">MODERAÇÃO</span><h2>Fila de ${esc(c.name)}</h2><p>Decisões valem só para esta comunidade e ficam na auditoria.</p></div>${refresh}</div>${moderationQueue(d.moderation || { submissions: [], gallery: [], letters: [] })}`;
+    } else if (tab === 'auditoria') {
+      body = `<div class="section-head"><div><span class="eyebrow">RASTREABILIDADE</span><h2>Histórico de ações</h2><p>As últimas 100 ações administrativas desta comunidade.</p></div>${refresh}</div><div class="card">${(d.audit || []).map(x => `<div class="list-card"><strong>${esc(x.action)} · ${esc(x.entity_type)} #${esc(x.entity_id)}</strong><p>por ${esc(x.actor_id || 'sistema')} · ${fmtDate(x.created_at)}</p></div>`).join('') || emptyState('Nenhuma ação registrada.')}</div>`;
+    } else {
+      const st = d.stats || {};
+      const metric = (n, label) => `<div class="card metric"><strong>${esc(n ?? 0)}</strong><span>${label}</span></div>`;
+      const eventLinks = (d.builtinEvents || []).filter(e => e.path).map(e => `<a class="btn btn-outline btn-sm" href="${attr(e.path)}#admin">🛡️ ${esc(e.title)}</a>`).join('');
+      body = `<div class="section-head"><div><span class="eyebrow">PAINEL DA COMUNIDADE</span><h2>Olá, equipe ${esc(c.name)}!</h2><p>Você entra como <strong>${esc(adminAccess.platform ? 'Administração Vulpora' : ROLE_LABELS[d.role] || d.role)}</strong>.</p></div>${refresh}</div>
+        <div class="grid grid-3 mb">${metric(st.members, 'Membros ativos')}${metric(st.requests, 'Pedidos de entrada')}${metric(st.submissions, 'Comprovações pendentes')}${metric(st.gallery, 'Artes pendentes')}${metric((d.team || []).length, 'Pessoas na equipe')}${metric((d.builtinEvents || []).length + (d.events || []).length, 'Eventos')}</div>
+        <div class="grid grid-2">${perms.moderation ? `<div class="card"><h3>Painel do evento</h3><p>Comprovações das portas, artes e cartinhas dentro do próprio evento.</p><div class="row wrap">${eventLinks || emptyState('Nenhum evento com painel.')}</div></div>` : ''}<div class="card"><h3>Atalhos</h3><div class="row wrap">${manageTabs(perms).filter(([k]) => k !== 'visao').map(([k, label]) => `<a class="btn btn-outline btn-sm" href="${manageLink(c.id, k)}">${label}</a>`).join('')}</div></div></div>`;
+    }
 
     body = `<div class="auth-orbit auth-orbit-one" style="top: 15%; left: 5%;"></div><div class="auth-orbit auth-orbit-two" style="bottom: 10%; right: 5%;"></div>` + body;
 
-    const content = `<div class="container">${crumbs([['Meu perfil', '#/perfil'], [c.name, commLink(c.id)], ['Gerenciamento', null]])}<div class="workspace">${sidebar(c, tab)}<div class="content-panel">${body}</div></div></div>`;
+    const content = `<div class="container">${crumbs([['Meu perfil', '#/perfil'], [c.name, commLink(c.id)], ['Gerenciamento', null]])}<div class="workspace">${sidebar(c, tab, perms)}<div class="content-panel">${body}</div></div></div>`;
     layoutCommunity(c, content, '', true);
   }
 
@@ -2841,7 +2973,6 @@
     const mod = d?.moderation || { submissions: [], gallery: [], letters: [] };
     const pendingMembers = Object.entries(adminView.members).flatMap(([slug, list]) => list.filter(m => m.status === 'pending').map(m => ({ ...m, slug })));
     const btn = (label, data, cls = 'btn-outline') => `<button type="button" class="btn ${cls} btn-sm" ${data}>${label}</button>`;
-    const modData = (kind, item, action) => `data-action="adm-moderate" data-kind="${kind}" data-id="${attr(item.id)}" data-slug="${attr(item.community)}" data-op="${action}"`;
     let content = '';
 
     if (!d) {
@@ -2849,17 +2980,11 @@
         ? `<div class="card"><h3>Não foi possível carregar a administração</h3><p>${esc(adminView.error)}</p><button type="button" class="btn btn-primary btn-sm" data-action="adm-refresh">Tentar novamente</button></div>`
         : `<div class="card"><p>Carregando dados da administração…</p></div>`;
     } else if (tab === 'moderacao') {
-      const subs = mod.submissions.map(s => `<div class="list-card"><div class="row between wrap"><strong>Dia ${esc(s.day)} · usuário ${esc(s.user_id)}</strong><span class="tag">${esc(admCommunityName(s.community))}</span></div><p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(s.proof)}</p><small>${fmtDate(s.created_at)}</small><div class="row wrap mt">${btn('✓ Aprovar', modData('submissions', s, 'approve'), 'btn-primary')}${btn('✕ Recusar', modData('submissions', s, 'reject'))}</div></div>`).join('');
-      const art = mod.gallery.map(g => `<div class="list-card"><div class="row between wrap"><strong>${esc(g.title)}</strong><span class="tag">${esc(admCommunityName(g.community))}</span></div>${safeHttps(g.image_url) ? `<img src="${attr(g.image_url)}" alt="${attr(g.title)}" style="max-width:160px;border-radius:10px;margin:8px 0">` : ''}<p>${esc(g.author_name || 'Participante')}${g.message ? ` · ${esc(g.message)}` : ''}</p><div class="row wrap">${btn('✓ Aprovar', modData('gallery', g, 'approve'), 'btn-primary')}${btn('✕ Recusar', modData('gallery', g, 'reject'))}</div></div>`).join('');
-      const letters = mod.letters.map(l => `<div class="list-card"><div class="row between wrap"><span class="tag">${esc(admCommunityName(l.community))}</span></div><p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(l.text)}</p>${btn('Ocultar da árvore', modData('letters', l, 'hide'))}</div>`).join('');
-      content = `<div class="section-head"><div><span class="eyebrow">MODERAÇÃO</span><h2>Fila de moderação</h2><p>Comprovações das portas, artes da galeria e cartinhas de todas as comunidades. Cada decisão fica registrada na auditoria.</p></div>${btn('↻ Atualizar', 'data-action="adm-refresh"')}</div>
-        <div class="card mb"><h3>Comprovações pendentes (${mod.submissions.length})</h3>${subs || emptyState('Nenhuma comprovação aguardando análise.')}</div>
-        <div class="card mb"><h3>Artes pendentes (${mod.gallery.length})</h3>${art || emptyState('Nenhuma arte aguardando aprovação.')}</div>
-        <div class="card"><h3>Cartinhas publicadas (${mod.letters.length})</h3>${letters || emptyState('Nenhuma cartinha publicada.')}</div>`;
+      content = `<div class="section-head"><div><span class="eyebrow">MODERAÇÃO</span><h2>Fila de moderação</h2><p>Comprovações das portas, artes da galeria e cartinhas de todas as comunidades. Cada decisão fica registrada na auditoria.</p></div>${btn('↻ Atualizar', 'data-action="adm-refresh"')}</div>${moderationQueue(mod, admCommunityName)}`;
     } else if (tab === 'solicitacoes') {
       content = `<div class="section-head"><div><span class="eyebrow">FILA ÚNICA</span><h2>Pedidos de entrada</h2><p>Pessoas que pediram para entrar nas comunidades com entrada por aprovação.</p></div><span class="tag gold">${pendingMembers.length} pendentes</span></div><div class="card">${pendingMembers.map(m => `<div class="list-card"><div class="row between wrap"><strong>${esc(m.name)}</strong><span class="tag">${esc(admCommunityName(m.slug))}</span></div><small>${fmtDate(m.created_at)}</small><div class="row wrap mt">${btn('✓ Aceitar', `data-action="adm-member" data-slug="${attr(m.slug)}" data-user="${attr(m.userId)}" data-status="active"`, 'btn-primary')}${btn('✕ Recusar', `data-action="adm-member" data-slug="${attr(m.slug)}" data-user="${attr(m.userId)}" data-status="rejected"`)}</div></div>`).join('') || emptyState('Nenhum pedido de entrada pendente.')}</div>`;
     } else if (tab === 'comunidades') {
-      content = `<div class="section-head"><div><span class="eyebrow">PLATAFORMA</span><h2>Comunidades cadastradas</h2></div></div><div class="grid grid-2">${(d.communities || []).map(c => { const list = adminView.members[c.slug] || []; return `<div class="card"><div class="row between"><h3>${esc(c.name)}</h3>${statusTag(c.status || 'ativa')}</div><p>${esc(c.description || c.subtitle || '')}</p><p><small>${list.filter(m => m.status === 'active').length} membros ativos · ${list.filter(m => m.status === 'pending').length} pedidos · ${list.filter(m => m.status === 'blocked').length} bloqueados</small></p><div class="row wrap"><a class="btn btn-outline btn-sm" href="${commLink(c.slug)}">Abrir espaço</a><a class="btn btn-outline btn-sm" href="/comunidade/${attr(c.slug)}/natal#admin">🎄 Painel do Natal</a></div></div>`; }).join('')}</div>`;
+      content = `<div class="section-head"><div><span class="eyebrow">PLATAFORMA</span><h2>Comunidades cadastradas</h2></div></div><div class="grid grid-2">${(d.communities || []).map(c => { const list = adminView.members[c.slug] || []; return `<div class="card"><div class="row between"><h3>${esc(c.name)}</h3>${statusTag(c.status || 'ativa')}</div><p>${esc(c.description || c.subtitle || '')}</p><p><small>${list.filter(m => m.status === 'active').length} membros ativos · ${list.filter(m => m.status === 'pending').length} pedidos · ${list.filter(m => m.status === 'blocked').length} bloqueados</small></p><div class="row wrap"><a class="btn btn-primary btn-sm" href="${manageLink(c.slug)}">♛ Painel da comunidade</a><a class="btn btn-outline btn-sm" href="/comunidade/${attr(c.slug)}/natal#admin">🎄 Painel do Natal</a><a class="btn btn-outline btn-sm" href="${commLink(c.slug)}">Abrir espaço</a></div></div>`; }).join('')}</div>`;
     } else if (tab === 'usuarios') {
       content = `<div class="section-head"><div><span class="eyebrow">CONTAS</span><h2>Usuários</h2><p>Busca pelos 50 cadastros mais recentes, por nome ou e-mail.</p></div></div><form id="form-adm-search" class="card mb row wrap"><input name="q" value="${attr(adminView.query)}" placeholder="Nome ou e-mail" maxlength="100" style="flex:1;min-width:180px"><button class="btn btn-primary btn-sm" type="submit">Buscar</button></form><div class="card"><div class="table-scroll"><table class="data-table"><thead><tr><th>ID</th><th>Nome</th><th>E-mail</th></tr></thead><tbody>${(d.users || []).map(u => `<tr><td>${esc(u.id)}</td><td>${esc(u.username)}</td><td>${esc(u.email || '—')}</td></tr>`).join('') || '<tr><td colspan="3">Nenhum usuário encontrado.</td></tr>'}</tbody></table></div></div>`;
     } else if (tab === 'auditoria') {
@@ -2868,7 +2993,7 @@
       const st = d.stats || {};
       content = `<div class="section-head"><div><span class="eyebrow">ADMINISTRAÇÃO VULPORA</span><h2>Central de controle</h2><p>Visão geral da plataforma e do Evento de Natal.</p></div>${btn('↻ Atualizar', 'data-action="adm-refresh"')}</div>
         <div class="grid grid-3 mb"><div class="card metric"><strong>${esc(st.users ?? 0)}</strong><span>Usuários</span></div><div class="card metric"><strong>${esc(st.submissions ?? 0)}</strong><span>Comprovações pendentes</span></div><div class="card metric"><strong>${esc(st.gallery ?? 0)}</strong><span>Artes pendentes</span></div><div class="card metric"><strong>${esc(st.members ?? 0)}</strong><span>Membros ativos</span></div><div class="card metric"><strong>${esc(st.requests ?? 0)}</strong><span>Pedidos de entrada</span></div><div class="card metric"><strong>${(d.communities || []).length}</strong><span>Comunidades</span></div></div>
-        <div class="grid grid-2"><div class="card"><h3>Fila de moderação</h3><p>Aprove comprovações, artes e retire cartinhas impróprias de qualquer comunidade.</p><a class="btn btn-primary btn-sm" href="#/admin/moderacao">Abrir moderação ↗</a></div><div class="card"><h3>🎄 Painel do Natal</h3><p>Moderação por comunidade dentro do próprio evento.</p><div class="row wrap">${(d.communities || []).map(c => `<a class="btn btn-outline btn-sm" href="/comunidade/${attr(c.slug)}/natal#admin">${esc(c.name)}</a>`).join('')}</div></div></div>`;
+        <div class="grid grid-2"><div class="card"><h3>Fila de moderação</h3><p>Aprove comprovações, artes e retire cartinhas impróprias de qualquer comunidade.</p><a class="btn btn-primary btn-sm" href="#/admin/moderacao">Abrir moderação ↗</a></div><div class="card"><h3>♛ Painéis das comunidades</h3><p>Equipe, membros, eventos e visual de cada comunidade.</p><div class="row wrap">${(d.communities || []).map(c => `<a class="btn btn-outline btn-sm" href="${manageLink(c.slug)}">${esc(c.name)}</a>`).join('')}</div></div><div class="card"><h3>🎄 Painel do Natal</h3><p>Moderação por comunidade dentro do próprio evento.</p><div class="row wrap">${(d.communities || []).map(c => `<a class="btn btn-outline btn-sm" href="/comunidade/${attr(c.slug)}/natal#admin">${esc(c.name)}</a>`).join('')}</div></div></div>`;
     }
 
     const tabs = [['inicio', '◉ Visão geral'], ['moderacao', '⚑ Moderação'], ['solicitacoes', '☷ Pedidos de entrada'], ['comunidades', '♛ Comunidades'], ['usuarios', '☺ Usuários'], ['auditoria', '◷ Auditoria']];
@@ -2942,41 +3067,7 @@
     $('#modal-root').innerHTML = `<div class="modal-scrim" data-close="1"><div class="auth-orbit auth-orbit-one"></div><div class="auth-orbit auth-orbit-two"></div><section class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-label="${attr(title)}"><div class="modal-head"><h2>✦ ${esc(title)}</h2><button class="icon-button" data-action="close-modal" aria-label="Fechar">✕</button></div>${body}</section></div>`;
   }
 
-  function createEventModal(cid) {
-    const c = getCommunity(cid);
-    if (!c) return;
-    modal('Criar evento', `<p>O evento ficará vinculado ao universo <strong>${esc(c.name)}</strong>.</p><form id="form-event" data-id="${attr(cid)}"><div class="field"><label>Nome do evento</label><input name="name" required maxlength="90" placeholder="Ex.: Festival do Reino"></div><div class="field"><label>Descrição</label><textarea name="description" required maxlength="500" placeholder="O que vai acontecer?"></textarea></div><div class="form-grid"><div class="field"><label>Tipo</label><select name="type"><option value="temporario">Temporário</option><option value="permanente">Permanente</option><option value="recorrente">Recorrente</option></select></div><div class="field"><label>Início planejado (São Paulo)</label><input type="datetime-local" required name="date" value="2026-12-15T19:00"></div></div><button class="btn btn-primary">Criar evento em rascunho</button></form>`);
-  }
-
-  function addActivityModal(cid) {
-    const events = state.events.filter(e => e.communityId === cid);
-    if (!events.length) { toast('Crie um evento antes de programar uma atividade.'); return; }
-    modal('Programar atividade', `<p>Configure a data/hora de liberação no fuso <strong>America/Sao_Paulo</strong>.</p><form id="form-activity" data-id="${attr(cid)}"><div class="field"><label>Evento</label><select name="eventId">${events.map(e => `<option value="${attr(e.id)}">${esc(e.name)}</option>`).join('')}</select></div><div class="field"><label>Título da atividade</label><input name="title" required maxlength="100" placeholder="Ex.: Desafio das estrelas"></div><div class="form-grid"><div class="field"><label>Tipo</label><select name="type"><option>Desafio</option><option>Jogo</option><option>Enquete</option><option>Página</option><option>Anúncio</option></select></div><div class="field"><label>Liberação (São Paulo)</label><input type="datetime-local" name="release" required value="2026-12-15T19:00"></div></div><div class="field"><label>Desafio associado (opcional)</label><select name="game"><option value="">Nenhum</option>${games.map(g => `<option>${esc(g[1])}</option>`).join('')}</select></div><button class="btn btn-primary">Salvar programação</button></form>`);
-  }
-
-  function newRequest(type, title, communityId, eventId) {
-    const r = { id: uid(), type, title, communityId, eventId, status: 'em análise', created: dateNow(), comment: '' };
-    state.requests.push(r); audit(`Solicitação enviada: ${type} — ${title}`); return r;
-  }
-
-  function submitEvent(id) {
-    const e = getEvent(id);
-    if (!e) return;
-    if (state.requests.some(r => r.type === 'evento' && r.eventId === id && r.status === 'em análise')) return toast('Evento já está em análise.');
-    e.status = 'em análise'; newRequest('evento', e.name, e.communityId, e.id); toast('Evento enviado para análise.'); route();
-  }
-
-  function decide(id, decision) {
-    const r = state.requests.find(x => x.id === id);
-    if (!r || r.status !== 'em análise') return;
-    r.status = decision; r.comment = decision === 'ajustes solicitados' ? 'Revise as configurações e envie novamente.' : 'Aprovado na demonstração.';
-    if (r.type === 'comunidade') { const c = getCommunity(r.communityId); if (c) c.status = decision === 'aprovada' ? 'ativa' : 'rascunho'; }
-    if (r.type === 'evento') { const e = getEvent(r.eventId); if (e) e.status = decision === 'aprovada' ? 'publicado' : 'rascunho'; }
-    audit(`${decision}: ${r.type} — ${r.title}`); toast(`Solicitação: ${decision}.`); route();
-  }
-
   function formData(form) { return Object.fromEntries(new FormData(form).entries()); }
-  function slugify(value) { return String(value).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 45) || uid(); }
 
   function compressAvatar(file, maxDim = 280) {
     return new Promise((resolve, reject) => {
@@ -3059,6 +3150,7 @@
         syncAuthToUser();
         upsertSelfInDirectory();
         persist();
+        await loadAdminAccess();
         toast('Bem-vindo à VULPORA!');
         location.hash = '#/perfil';
       } catch (err) {
@@ -3156,7 +3248,7 @@
       return;
     }
 
-    if (['form-profile', 'form-studio', 'form-module', 'form-event', 'form-activity'].includes(form.id)) {
+    if (['form-profile', 'form-studio', 'form-module'].includes(form.id)) {
       if (!authLoaded || !authUser) { location.hash = '#/login'; return; }
       if (form.id !== 'form-profile' && !canManageCommunity(form.dataset.id)) { location.hash = '#/login'; return; }
     }
@@ -3205,15 +3297,6 @@
       readStudioForm($('#form-studio')); const session = studioFor(c);
       session.modules.push(String(values.module).slice(0, 80)); session.dirty = true;
       toast('Bloco adicionado à prévia, ainda não publicado.'); route();
-    } else if (form.id === 'form-event') {
-      const e = { id: slugify(values.name) + '-' + uid().slice(0, 4), communityId: id, name: values.name.slice(0, 90), description: values.description.slice(0, 500), status: 'rascunho', type: values.type, date: values.date, symbol: '✦', games: [], prizes: [] };
-      state.events.push(e); audit(`Evento criado: ${e.name}`); toast('Evento criado em rascunho.'); route();
-    } else if (form.id === 'form-activity') {
-      const a = { id: uid(), eventId: values.eventId, title: values.title.slice(0, 100), type: values.type, game: values.game, release: values.release, timezone: 'America/Sao_Paulo' };
-      state.activities.push(a); audit(`Atividade programada: ${a.title} em ${fmtDate(a.release)}`); toast('Atividade programada (simulação local).'); route();
-    } else if (form.id === 'form-team') {
-      const c = getCommunity(id); if (!c) return;
-      c.team.push({ name: values.name, role: values.role }); audit(`Integrante demo adicionado em ${c.name}`); toast('Integrante adicionado (demo).'); route();
     }
   }
 
@@ -3391,10 +3474,51 @@
     }
   }
 
+  // Depois de uma decisão, recarrega o painel aberto (Vulpora ou comunidade) e os acessos da conta.
+  function reloadAdminPanels() {
+    if (location.hash.startsWith('#/gerenciar/')) {
+      communityAdmin.data = null; communityAdmin.error = '';
+      if (communityAdmin.slug) loadCommunityAdmin(communityAdmin.slug);
+    } else { adminView.data = null; loadAdmin(); }
+  }
+
+  async function submitCommunityAdmin(form) {
+    const slug = communityAdmin.slug; if (!slug) return;
+    const values = formData(form);
+    const base = `/api/communities/${encodeURIComponent(slug)}/admin`;
+    const send = (path, method, body) => adminApi(base + path, { method, body: JSON.stringify(body) });
+    const submit = form.querySelector('[type="submit"]'); if (submit) submit.disabled = true;
+    try {
+      if (form.id === 'form-cadm-event') {
+        await send('/events', 'POST', { title: values.title, description: values.description || '', status: values.status, startsAt: values.startsAt });
+        toast('Evento criado.');
+      } else if (form.classList.contains('form-cadm-event-status')) {
+        const ev = (communityAdmin.data?.events || []).find(x => x.id === form.dataset.event); if (!ev) return;
+        await send('/events', 'POST', { id: ev.id, title: ev.title, description: ev.description || '', status: values.status, startsAt: ev.starts_at });
+        toast('Situação do evento atualizada.');
+      } else if (form.id === 'form-cadm-team-add') {
+        await send(`/team/${encodeURIComponent(values.userId)}`, 'PUT', { role: values.role });
+        toast('Integrante adicionado à equipe.');
+      } else if (form.classList.contains('form-cadm-team')) {
+        await send(`/team/${encodeURIComponent(form.dataset.user)}`, 'PUT', { role: values.role });
+        toast(values.role === 'revoked' ? 'Integrante removido da equipe.' : 'Função atualizada.');
+      } else if (form.classList.contains('form-cadm-event-team')) {
+        await send(`/events/${encodeURIComponent(form.dataset.event)}/team/${encodeURIComponent(values.userId)}`, 'PUT', { role: values.role });
+        toast('Pessoa adicionada à equipe do evento.');
+      }
+      reloadAdminPanels();
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      if (submit) submit.disabled = false;
+    }
+  }
+
   document.addEventListener('submit', e => {
     const form = e.target; if (!form.matches('form')) return;
     e.preventDefault();
     if (form.id === 'form-adm-search') { adminView.query = String(formData(form).q || '').trim().slice(0, 100); loadAdmin(); return; }
+    if (form.matches('#form-cadm-event, #form-cadm-team-add, .form-cadm-team, .form-cadm-event-team, .form-cadm-event-status')) { submitCommunityAdmin(form); return; }
     if (form.id === 'form-word') {
       const word = ['RAPOSA', 'EVENTO', 'COMUNIDADE'][gameState.round], answer = formData(form).answer.trim().toUpperCase();
       if (answer === word) { gameState.correct++; toast('Resposta correta!'); } else toast(`A resposta era ${word}.`);
@@ -3408,6 +3532,19 @@
     const act = button.dataset.action;
 
     if (act === 'adm-refresh') { adminView.data = null; loadAdmin(); return; }
+    if (act === 'cadm-refresh') { reloadAdminPanels(); return; }
+    if (act === 'cadm-event-archive' || act === 'cadm-event-team-remove') {
+      const slug = communityAdmin.slug; if (!slug) return;
+      button.disabled = true;
+      try {
+        const base = `/api/communities/${encodeURIComponent(slug)}/admin/events/${encodeURIComponent(button.dataset.event)}`;
+        if (act === 'cadm-event-archive') await adminApi(base, { method: 'DELETE' });
+        else await adminApi(`${base}/team/${encodeURIComponent(button.dataset.user)}`, { method: 'PUT', body: JSON.stringify({ role: 'revoked' }) });
+        toast(act === 'cadm-event-archive' ? 'Evento arquivado.' : 'Pessoa removida da equipe do evento.');
+        reloadAdminPanels();
+      } catch (err) { button.disabled = false; toast(err.message); }
+      return;
+    }
     if (act === 'adm-moderate' || act === 'adm-member') {
       button.disabled = true;
       try {
@@ -3418,7 +3555,7 @@
           await adminApi(`/api/communities/${slug}/admin/members/${encodeURIComponent(button.dataset.user)}`, { method: 'PATCH', body: JSON.stringify({ status: button.dataset.status }) });
         }
         toast('Decisão registrada.');
-        loadAdmin();
+        reloadAdminPanels();
       } catch (err) {
         button.disabled = false;
         toast(err.message);
@@ -3520,6 +3657,9 @@
     if (act === 'logout') {
       try { await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin' }); } catch {}
       authUser = null;
+      adminAccess = NO_ACCESS;
+      Object.assign(communityAdmin, { slug: null, data: null, error: '' });
+      adminView.data = null;
       toast('Sessão encerrada.');
       location.hash = '#/portal/inicio';
       return;
@@ -3554,15 +3694,22 @@
     if (act === 'open-game') { gameModal(button.dataset.game); return; }
     if (act === 'planned') { toast('Esta atividade está programada para o evento completo.'); return; }
     if (act === 'request-membership') { requestMembership(button); return; }
-    if (act === 'create-event') { if (!canManageCommunity(button.dataset.id)) return location.hash = '#/login'; createEventModal(button.dataset.id); return; }
-    if (act === 'add-activity') { if (!canManageCommunity(button.dataset.id)) return location.hash = '#/login'; addActivityModal(button.dataset.id); return; }
-    if (act === 'submit-event') { const event = getEvent(button.dataset.id); if (!event || !canManageCommunity(event.communityId)) return location.hash = '#/login'; submitEvent(button.dataset.id); return; }
-    if (act === 'decide-request') { if (authUser?.role !== 'ADM') return location.hash = '#/login'; decide(button.dataset.id, button.dataset.decision); return; }
     if (act === 'publish-theme') {
       if (!canManageCommunity(button.dataset.id)) return location.hash = '#/login'; const c = getCommunity(button.dataset.id); if (!c) return;
       const form = $('#form-studio'); if (form) readStudioForm(form);
-      const session = studioFor(c); c.theme = clone(session.theme); c.modules = clone(session.modules); c.draft = null; c.draftModules = null; session.dirty = false;
-      audit(`Identidade visual e módulos publicados: ${c.name}`); toast('Alterações publicadas! O site da comunidade já foi atualizado.'); route(); return;
+      const session = studioFor(c), t = session.theme;
+      // Cores e textos vão para o banco; capa só se for um link HTTPS (arquivo enviado fica apenas na prévia).
+      const payload = { primary: t.primary, secondary: t.secondary, accent: t.accent, hero: String(t.hero || ''), heroSubtitle: String(t.subtitle || ''), symbol: String(t.symbol || '') };
+      const coverIsLink = /^https:\/\//i.test(String(t.cover || ''));
+      if (coverIsLink || !t.cover) payload.cover = coverIsLink ? t.cover : '';
+      button.disabled = true;
+      try {
+        await adminApi(`/api/communities/${encodeURIComponent(communitySlugOf(c.id))}/admin/settings`, { method: 'PATCH', body: JSON.stringify(payload) });
+      } catch (err) { button.disabled = false; toast(err.message); return; }
+      c.theme = clone(t); c.modules = clone(session.modules); c.draft = null; c.draftModules = null; session.dirty = false;
+      audit(`Identidade visual publicada: ${c.name}`);
+      toast(t.cover && !coverIsLink ? 'Visual publicado. A capa enviada como arquivo não é salva no servidor: use um link HTTPS.' : 'Alterações publicadas! O site da comunidade já foi atualizado.');
+      route(); return;
     }
 
     if (act === 'move-module' || act === 'remove-module') {
@@ -3651,6 +3798,7 @@
       if (authUser) {
         upsertSelfInDirectory();
         persist();
+        await loadAdminAccess();
       }
     } catch (error) { console.error('Não foi possível verificar a sessão:', error); }
     finally {

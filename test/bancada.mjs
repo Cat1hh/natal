@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from 'playwright';
+import { communityPermissions } from '../admin.js';
 
 process.env.VERCEL = '1';
 process.env.SUPABASE_URL = 'https://placeholder.supabase.co';
@@ -286,6 +287,194 @@ try {
     await check(`${tag} sem erros de JavaScript`, async () => assert.deepEqual(errors, []));
     await context.close();
   }
+
+  // Ordem dos painéis (Vulpora > comunidade > evento) com contas que não são da Vulpora.
+  const publicCommunities = communities.map(c => ({
+    id: c.slug, name: c.name, status: 'ativa', visibility: 'publica', entry: 'livre', members: 3,
+    theme: { primary: '#102939', secondary: '#20495c', accent: '#8febed', hero: `Bem-vindo à ${c.name}`, subtitle: 'Eventos e comunidade', symbol: '✧' },
+    modules: ['Próximos eventos'],
+    events: c.events.map(e => ({ ...e, name: e.title, communityId: c.slug, status: 'publicado', date: '2026-12-01T00:00', games: [], prizes: [] })),
+  }));
+  const dashboardFor = role => ({
+    scope: 'community', slug: 'thekingdom', role, permissions: communityPermissions(role),
+    community: { slug: 'thekingdom', name: 'The Kingdom', ownerUserId: 'dono' },
+    stats: { members: 2, requests: 1, submissions: 1, gallery: 0 },
+    members: [
+      { userId: '5', name: 'Novata', status: 'pending', created_at: '2026-12-02T10:00:00+00:00' },
+      { userId: '6', name: 'Ativa', status: 'active', created_at: '2026-12-01T10:00:00+00:00' },
+    ],
+    team: [{ userId: 'mod', name: 'Moderadora', role: 'moderator' }],
+    events: [], eventTeam: [],
+    builtinEvents: [{ id: 'natal', title: 'Natal Mágico 2026', status: 'live', path: '/comunidade/thekingdom/natal' }],
+    moderation: { submissions: [{ id: 7, user_id: 1, day: 4, proof: 'prova', community: 'thekingdom', created_at: '2026-12-02T12:00:00Z' }], gallery: [], letters: [] },
+    audit: [],
+  });
+  async function roleBench(name, { userId, access, dashboard, level }, run) {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const page = await context.newPage();
+    page.setDefaultTimeout(10000);
+    await page.clock.setFixedTime(DURING);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const calls = [];
+    await page.route('**/auth/me', route => route.fulfill({ json: { user: { id: userId, name: name, role: 'USER' } } }));
+    await page.route('**/api/**', async route => {
+      const req = route.request();
+      const url = new URL(req.url());
+      calls.push(`${req.method()} ${url.pathname}${req.postData() ? ' ' + req.postData() : ''}`);
+      const community = communities.find(c => c.slug === url.searchParams.get('community')) || communities[0];
+      const moderates = level && community.slug === 'thekingdom';
+      if (url.pathname === '/api/admin/access') return route.fulfill({ json: access });
+      if (url.pathname === '/api/admin/dashboard') return route.fulfill({ status: 403, json: { message: 'Acesso restrito à administração Vulpora.' } });
+      if (url.pathname === '/api/communities/thekingdom/admin/dashboard') {
+        return dashboard ? route.fulfill({ json: dashboard }) : route.fulfill({ status: 403, json: { message: 'Você não faz parte da equipe desta comunidade.' } });
+      }
+      const responses = {
+        '/api/communities/public': publicCommunities,
+        '/api/me': { user: { id: userId, name, isAdmin: false, canModerate: Boolean(moderates), adminLevel: moderates ? level : null }, community, communities, missionsDone: 0, points: 0 },
+        '/api/event': { status: 'live', today: 2, start: '2026-12-01', missions: Array.from({ length: 25 }, (_, i) => ({ day: i + 1, status: i < 2 ? 'open' : 'locked' })) },
+        '/api/ranking': { ranking: [], me: null },
+        '/api/prizes': { prizes: [], milestones: [] },
+        '/api/letters': { letters: [] },
+        '/api/gallery': { items: [] },
+        '/api/admin/submissions': { submissions: [] },
+      };
+      await route.fulfill({ json: responses[url.pathname] || { ok: true } });
+    });
+    const tag = `[${name}]`;
+    const snap = shot => page.screenshot({ path: path.join(outDir, `painel-${name}-${shot}.png`), fullPage: true, animations: 'disabled' });
+    await run({ page, calls, tag, snap });
+    await check(`${tag} sem erros de JavaScript`, async () => assert.deepEqual(errors, []));
+    await context.close();
+  }
+  const toastHas = (page, text) => page.waitForFunction(t => document.querySelector('#toast')?.textContent.includes(t), text);
+
+  await roleBench('moderador-comunidade', {
+    userId: 'mod', level: 'community', dashboard: dashboardFor('moderator'),
+    access: { platform: false, communities: [{ slug: 'thekingdom', name: 'The Kingdom', role: 'moderator', permissions: communityPermissions('moderator') }], events: [] },
+  }, async ({ page, calls, tag, snap }) => {
+    await page.goto(origin + '/#/perfil');
+    await check(`${tag} perfil: atalho para gerenciar a própria comunidade, sem "Administração"`, async () => {
+      // No celular a barra lateral do perfil fica recolhida: confere que o link está na página.
+      await page.locator('a.side-nav-item[href="#/gerenciar/thekingdom/visao"]', { hasText: 'Gerenciar The Kingdom' }).waitFor({ state: 'attached' });
+      assert.equal(await page.locator('a.side-nav-item', { hasText: 'Administração' }).count(), 0);
+    });
+    await page.goto(origin + '/#/admin/inicio');
+    await check(`${tag} painel Vulpora bloqueado`, async () => {
+      await toastHas(page, 'Acesso restrito');
+      assert.equal(await page.getByRole('heading', { name: 'Central de controle' }).count(), 0);
+    });
+    await page.goto(origin + '/#/gerenciar/thekingdom/visao');
+    await page.getByRole('heading', { name: /Olá, equipe The Kingdom/ }).waitFor();
+    await check(`${tag} comunidade: entra como Moderador e só vê as abas da função`, async () => {
+      await page.getByText('Moderador', { exact: true }).waitFor();
+      const tabs = await page.locator('.sidebar a').allTextContents();
+      for (const t of ['Visão geral', 'Eventos', 'Membros', 'Equipe', 'Moderação']) assert.ok(tabs.some(x => x.includes(t)), `falta ${t}`);
+      for (const t of ['Estúdio', 'Auditoria', 'Painel Vulpora']) assert.ok(!tabs.some(x => x.includes(t)), `não devia ter ${t}`);
+    });
+    await snap('visao');
+    await page.goto(origin + '/#/gerenciar/thekingdom/moderacao');
+    await check(`${tag} comunidade: aprovar comprovação usa a rota da comunidade`, async () => {
+      await page.locator('[data-action="adm-moderate"][data-op="approve"]').click();
+      await toastHas(page, 'Decisão registrada');
+      assert.ok(calls.some(c => c.startsWith('POST /api/communities/thekingdom/admin/moderation/submissions/7')));
+    });
+    await page.goto(origin + '/#/gerenciar/thekingdom/membros');
+    await check(`${tag} comunidade: aceita pedido de entrada`, async () => {
+      await page.locator('[data-action="adm-member"][data-user="5"][data-status="active"]').click();
+      await toastHas(page, 'Decisão registrada');
+      assert.ok(calls.some(c => c.startsWith('PATCH /api/communities/thekingdom/admin/members/5')));
+    });
+    await page.goto(origin + '/#/gerenciar/thekingdom/equipe');
+    await check(`${tag} comunidade: moderador vê a equipe mas não altera`, async () => {
+      await page.getByText('Moderadora').waitFor();
+      assert.equal(await page.locator('#form-cadm-team-add, .form-cadm-team').count(), 0);
+    });
+    await page.goto(origin + '/#/gerenciar/thekingdom/estudio');
+    await check(`${tag} comunidade: aba sem permissão volta para a visão geral`, async () => {
+      await page.getByRole('heading', { name: /Olá, equipe The Kingdom/ }).waitFor();
+    });
+    await page.goto(origin + '/comunidade/thekingdom/natal#admin');
+    await page.getByRole('heading', { name: 'Painel do Natal' }).waitFor();
+    await check(`${tag} evento: aba Admin com nível da comunidade e link só para o painel da comunidade`, async () => {
+      await page.getByText(/Equipe da comunidade/).first().waitFor();
+      assert.equal(await page.getByRole('link', { name: /Painel da comunidade/ }).count(), 1);
+      assert.equal(await page.getByRole('link', { name: /Painel Vulpora/ }).count(), 0);
+    });
+    await snap('evento');
+  });
+
+  await roleBench('dono-comunidade', {
+    userId: 'dono', level: 'community', dashboard: dashboardFor('owner'),
+    access: { platform: false, communities: [{ slug: 'thekingdom', name: 'The Kingdom', role: 'owner', permissions: communityPermissions('owner') }], events: [] },
+  }, async ({ page, calls, tag, snap }) => {
+    await page.goto(origin + '/#/gerenciar/thekingdom/equipe');
+    await page.locator('#form-cadm-team-add').waitFor();
+    await check(`${tag} equipe: adiciona membro ativo como editor`, async () => {
+      await page.locator('#form-cadm-team-add select[name="role"]').selectOption('editor');
+      await page.locator('#form-cadm-team-add [type="submit"]').click();
+      await toastHas(page, 'Integrante adicionado');
+      assert.ok(calls.includes('PUT /api/communities/thekingdom/admin/team/6 {"role":"editor"}'));
+    });
+    await check(`${tag} equipe: troca a função de quem já está na equipe`, async () => {
+      await page.locator('.form-cadm-team[data-user="mod"] select[name="role"]').selectOption('editor');
+      await page.locator('.form-cadm-team[data-user="mod"] [type="submit"]').click();
+      await toastHas(page, 'Função atualizada');
+      assert.ok(calls.includes('PUT /api/communities/thekingdom/admin/team/mod {"role":"editor"}'));
+    });
+    await snap('equipe');
+    await page.goto(origin + '/#/gerenciar/thekingdom/eventos');
+    await page.locator('.form-cadm-event-team').waitFor();
+    await check(`${tag} eventos: escolhe quem modera só o Natal`, async () => {
+      await page.locator('.form-cadm-event-team [type="submit"]').click();
+      await toastHas(page, 'equipe do evento');
+      assert.ok(calls.includes('PUT /api/communities/thekingdom/admin/events/natal/team/6 {"role":"moderator"}'));
+    });
+    await check(`${tag} eventos: cria evento novo`, async () => {
+      await page.fill('#cadm-event-title', 'Torneio de Ano Novo');
+      await page.fill('#cadm-event-start', '2026-12-28T20:00');
+      await page.selectOption('#cadm-event-status', 'upcoming');
+      await page.locator('#form-cadm-event [type="submit"]').click();
+      await toastHas(page, 'Evento criado');
+      assert.ok(calls.some(c => c.startsWith('POST /api/communities/thekingdom/admin/events') && c.includes('"startsAt":"2026-12-28T20:00"')));
+    });
+    await snap('eventos');
+    await page.goto(origin + '/#/gerenciar/thekingdom/estudio');
+    await check(`${tag} estúdio: publicar grava no servidor`, async () => {
+      await page.locator('[data-action="publish-theme"]').click();
+      await toastHas(page, 'publicad');
+      assert.ok(calls.some(c => c.startsWith('PATCH /api/communities/thekingdom/admin/settings')));
+    });
+  });
+
+  await roleBench('equipe-evento', {
+    userId: 'evt', level: 'event', dashboard: null,
+    access: { platform: false, communities: [], events: [{ slug: 'thekingdom', name: 'The Kingdom', eventId: 'natal', role: 'moderator' }] },
+  }, async ({ page, tag, snap }) => {
+    await page.goto(origin + '/#/perfil');
+    await check(`${tag} perfil: atalho direto para o painel do evento`, async () => {
+      await page.locator('a.side-nav-item[href="/comunidade/thekingdom/natal#admin"]').waitFor({ state: 'attached' });
+      assert.equal(await page.locator('a.side-nav-item', { hasText: 'Gerenciar' }).count(), 0);
+    });
+    await page.goto(origin + '/#/gerenciar/thekingdom/visao');
+    await check(`${tag} painel da comunidade bloqueado`, async () => {
+      await toastHas(page, 'Apenas organizadores');
+      assert.equal(await page.getByRole('heading', { name: /Olá, equipe/ }).count(), 0);
+    });
+    await page.goto(origin + '/comunidade/thekingdom/natal#admin');
+    await page.getByRole('heading', { name: 'Painel do Natal' }).waitFor();
+    await check(`${tag} evento: modera o Natal sem links para painéis acima`, async () => {
+      await page.getByText(/Equipe do evento/).first().waitFor();
+      assert.equal(await page.getByRole('link', { name: /Painel da comunidade|Painel Vulpora/ }).count(), 0);
+    });
+    await snap('evento');
+    await page.goto(origin + '/comunidade/heaven/natal#admin');
+    await check(`${tag} evento de outra comunidade: sem aba Admin`, async () => {
+      await page.locator('main, #root').first().waitFor();
+      await page.waitForTimeout(500);
+      assert.equal(await page.getByRole('heading', { name: 'Painel do Natal' }).count(), 0);
+    });
+  });
 } finally {
   await browser?.close();
   await new Promise(resolve => server.close(resolve));
