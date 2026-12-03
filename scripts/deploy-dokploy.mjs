@@ -63,6 +63,15 @@ export async function deployToDokploy(env = process.env, {
   if (application.autoDeploy) {
     throw new Error('Desative Auto Deploy no Dokploy para que somente este workflow controle as implantações.');
   }
+  // O Dokploy pode trocar o título pelo da mensagem do commit; por isso a implantação nova é
+  // reconhecida por não existir antes do pedido, e não só pelo título enviado.
+  const deploymentsOf = async () => {
+    const list = await api('deployment.all');
+    if (!Array.isArray(list)) throw new Error('Dokploy deployment.all: lista de implantações inválida.');
+    return list.filter((item) => item.applicationId === applicationId && item.deploymentId);
+  };
+  const previous = new Set((await deploymentsOf()).map((item) => item.deploymentId));
+
   // Altera somente a referência de código; ambiente e domínio permanecem no Dokploy.
   await api('application.update', { applicationId, ...(git ? { customGitBranch: env.GIT_REF } : { dockerImage: env.DOCKER_IMAGE }) });
   await api('application.deploy', { applicationId, title, description: git ? `Código: ${env.GIT_REF}` : `Imagem: ${env.DOCKER_IMAGE}` });
@@ -70,9 +79,10 @@ export async function deployToDokploy(env = process.env, {
 
   let deployment;
   for (let i = 0; i < attempts; i++) {
-    const deployments = await api('deployment.all');
-    if (!Array.isArray(deployments)) throw new Error('Dokploy deployment.all: lista de implantações inválida.');
-    deployment = deployments.find((item) => item.title === title && item.applicationId === applicationId);
+    const created = (await deploymentsOf())
+      .filter((item) => !previous.has(item.deploymentId))
+      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    deployment = created.find((item) => item.title === title) || created[0];
     if (deployment?.status === 'done') break;
     if (['error', 'cancelled'].includes(deployment?.status)) {
       throw new Error(`Implantação ${deployment.status} no Dokploy. Consulte os logs dessa implantação no painel.`);

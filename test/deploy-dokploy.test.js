@@ -11,10 +11,11 @@ const env = {
   APP_URL: 'https://natal.example.com',
 };
 
-function harness({ status = 'done', sourceType = 'docker', autoDeploy = false, pending = false, health = true, failure } = {}) {
+function harness({ status = 'done', sourceType = 'docker', autoDeploy = false, pending = false, health = true, failure, newTitle = env.DEPLOYMENT_TITLE } = {}) {
   const calls = [];
   const logs = [];
   let polls = 0;
+  let requested = false;
   return {
     calls,
     logs,
@@ -33,12 +34,14 @@ function harness({ status = 'done', sourceType = 'docker', autoDeploy = false, p
         }
         if (path === '/api/application.update') return Response.json(true);
         // O agendamento pode responder com 200 e corpo vazio.
-        if (path === '/api/application.deploy') return new Response(null);
+        if (path === '/api/application.deploy') { requested = true; return new Response(null); }
         if (path === '/api/deployment.all') {
-          polls++;
+          if (requested) polls++;
+          const created = requested && !(pending && polls === 1);
           return Response.json([
-            { applicationId: env.DOKPLOY_APPLICATION_ID, title: 'implantação anterior', status: 'done' },
-            ...(pending && polls === 1 ? [] : [{ applicationId: env.DOKPLOY_APPLICATION_ID, title: env.DEPLOYMENT_TITLE, status, deploymentId: 'deploy-id' }]),
+            { applicationId: env.DOKPLOY_APPLICATION_ID, title: 'implantação anterior', status: 'done', deploymentId: 'old-id', createdAt: '2026-12-02T10:00:00Z' },
+            { applicationId: 'outra-aplicacao', title: 'outra', status: 'running', deploymentId: 'other-id', createdAt: '2026-12-03T10:00:00Z' },
+            ...(created ? [{ applicationId: env.DOKPLOY_APPLICATION_ID, title: newTitle, status, deploymentId: 'deploy-id', createdAt: '2026-12-03T09:00:00Z' }] : []),
           ]);
         }
         throw new Error(`Chamada inesperada: ${path}`);
@@ -51,12 +54,26 @@ test('deploy espera a execução atual e verifica saúde sem enviar a chave ao s
   const h = harness({ pending: true });
   const result = await deployToDokploy(env, h.options);
   assert.equal(result.deploymentId, 'deploy-id');
-  assert.equal(h.calls.filter((c) => c.path === '/api/deployment.all').length, 2);
+  // Uma leitura antes do pedido e duas acompanhando a implantação nova.
+  assert.equal(h.calls.filter((c) => c.path === '/api/deployment.all').length, 3);
   const writes = h.calls.filter((c) => c.method === 'POST');
   assert.deepEqual(writes[0].body, { applicationId: env.DOKPLOY_APPLICATION_ID, dockerImage: env.DOCKER_IMAGE });
   assert.equal(writes[1].path, '/api/application.deploy');
   assert.equal(h.calls.find((c) => c.path === '/healthz').headers, undefined);
   assert.ok(!h.logs.join('\n').includes(env.DOKPLOY_API_KEY));
+});
+
+test('reconhece a implantação nova mesmo quando o Dokploy usa a mensagem do commit como título', async () => {
+  const h = harness({ newTitle: 'Merge pull request #15 from Cat1hh/feat/paineis-admin-hierarquia' });
+  const result = await deployToDokploy(env, h.options);
+  assert.equal(result.deploymentId, 'deploy-id');
+  assert.ok(h.calls.some((c) => c.path === '/healthz'));
+});
+
+test('implantação anterior concluída não é confundida com a nova', async () => {
+  const h = harness({ status: 'running' });
+  await assert.rejects(deployToDokploy(env, h.options), /Tempo limite/);
+  assert.equal(h.calls.some((c) => c.path === '/healthz'), false);
 });
 
 test('deploy recusa configuração incompleta antes de acessar a rede', async () => {
