@@ -17,7 +17,7 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE,SELECT ON SEQUENCES TO nat
 DO $policies$
 DECLARE t text;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['community_staff','community_events','admin_audit_log'] LOOP
+  FOREACH t IN ARRAY ARRAY['community_staff','community_events','admin_audit_log','event_staff'] LOOP
     EXECUTE format('DROP POLICY IF EXISTS backend_access ON public.%I',t);
     EXECUTE format('CREATE POLICY backend_access ON public.%I TO natal_service USING (true) WITH CHECK (true)',t);
   END LOOP;

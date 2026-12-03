@@ -45,7 +45,32 @@ const rowStyle = {
   marginBottom: 10,
 };
 
-export function AdminPanel({ commName, gallery = [], onReviewArt, onLettersChanged }) {
+const LEVELS = {
+  platform: 'Administração Vulpora',
+  community: 'Equipe da comunidade',
+  event: 'Equipe do evento',
+};
+
+// Atalhos para os painéis acima deste, conforme o nível de quem está moderando.
+function PanelLinks({ level, communitySlug }) {
+  const links = [];
+  if (level === 'platform') links.push(['/#/admin/inicio', 'Painel Vulpora']);
+  if (level === 'platform' || level === 'community') {
+    links.push([`/#/gerenciar/${encodeURIComponent(communitySlug)}/visao`, 'Painel da comunidade']);
+  }
+  if (!links.length) return null;
+  return (
+    <div className="who-name" style={{ gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
+      {links.map(([href, label]) => (
+        <a key={href} className="btn ghost" href={href}>
+          {label} ↗
+        </a>
+      ))}
+    </div>
+  );
+}
+
+export function AdminPanel({ commName, communitySlug, level, gallery = [], onReviewArt, onLettersChanged }) {
   const [status, setStatus] = useState('pending');
   const [subs, setSubs] = useState(null);
   const [letters, setLetters] = useState(null);
@@ -112,12 +137,16 @@ export function AdminPanel({ commName, gallery = [], onReviewArt, onLettersChang
   return (
     <div className="admin-panel">
       <section className="glass hot" style={{ marginBottom: 16 }}>
-        <p className="eyebrow">ADMINISTRAÇÃO · {commName}</p>
+        <p className="eyebrow">
+          ADMINISTRAÇÃO · {commName}
+          {LEVELS[level] ? ` · ${LEVELS[level]}` : ''}
+        </p>
         <h1 style={{ margin: '6px 0' }}>Painel do Natal</h1>
         <p className="m">
           Analise as comprovações das portas, aprove artes da galeria e retire cartinhas impróprias da árvore. Cada decisão vale
           só para esta comunidade.
         </p>
+        <PanelLinks level={level} communitySlug={communitySlug} />
         <div className="who-name" style={{ gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
           <span className="badge gold">{subs ? subs.length : '…'} atividades {status === 'pending' ? 'pendentes' : 'recusadas'}</span>
           <span className="badge">{pendingArt.length} artes pendentes</span>

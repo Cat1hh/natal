@@ -10,6 +10,32 @@ export function communityPermissions(role, platform = false) {
   const all = platform || ['owner', 'admin'].includes(role);
   return { settings: all || role === 'editor', events: all || role === 'editor', members: all || role === 'moderator', team: all, moderation: all || role === 'moderator', audit: all, platform };
 }
+// Ordem de acesso: Vulpora > comunidade > evento. Quem modera a comunidade modera os eventos dela.
+export const EVENT_ROLES = ['admin', 'moderator'];
+export const NATAL_EVENT_ID = 'natal';
+const validEventId = value => /^[A-Za-z0-9_-]{1,100}$/.test(String(value || ''));
+export async function resolveEventAccess({ store, user, isPlatformAdmin, slug, eventId = NATAL_EVENT_ID }) {
+  if (!user) return null;
+  if (isPlatformAdmin(user)) return { level: 'platform', role: 'admin' };
+  if (!validEventId(eventId)) return null;
+  try {
+    const community = await store.community(slug);
+    if (!community) return null;
+    const role = String(community.ownerUserId) === String(user.id) ? 'owner' : await store.role(String(user.id), slug);
+    if (communityPermissions(role).moderation) return { level: 'community', role };
+    const eventRole = await store.eventRole(String(user.id), slug, eventId);
+    return EVENT_ROLES.includes(eventRole) ? { level: 'event', role: eventRole } : null;
+  } catch (error) {
+    // Sem a migração aplicada ninguém além da Vulpora ganha acesso.
+    if (!(error instanceof AdminError)) console.error('event_access_failed', error.code || error.name);
+    return null;
+  }
+}
+// Eventos que a comunidade já publica (como o Natal) e os criados pelo painel.
+const eventIdsOf = (community, created = []) => new Set([
+  ...(community?.events || []).flatMap(e => [e.slug, e.id]).filter(Boolean),
+  ...created.map(e => e.id),
+]);
 const txt = (value, name, max, min = 0) => {
   if (typeof value !== 'string' || value.trim().length < min || value.trim().length > max) fail(400, `Informe ${name} válido (até ${max} caracteres).`);
   return value.trim();
@@ -90,6 +116,10 @@ export function createAdminStore(db, getCommunities) {
     },
     membership: async (slug, id) => check(await db.from('community_memberships').select('user_id, status').eq('community_slug', slug).eq('user_id', id).maybeSingle()),
     members: async slug => people(await rows(db.from('community_memberships').select('user_id, status, created_at').eq('community_slug', slug).order('created_at', { ascending: false }).limit(100))),
+    eventRole: async (id, slug, eventId) => (check(await db.from('event_staff').select('role').eq('community_slug', slug).eq('event_id', eventId).eq('user_id', id).maybeSingle()))?.role || null,
+    eventTeam: async slug => people(await rows(db.from('event_staff').select('event_id, user_id, role').eq('community_slug', slug).neq('role', 'revoked'))),
+    saveEventTeam: async (slug, eventId, id, role, actor) => check(await db.from('event_staff').upsert({ community_slug: slug, event_id: eventId, user_id: id, role, updated_by: actor }, { onConflict: 'community_slug,event_id,user_id' })),
+    eventStaffOf: async id => rows(db.from('event_staff').select('community_slug, event_id, role').eq('user_id', id).neq('role', 'revoked')),
     team: async slug => people(await rows(db.from('community_staff').select('user_id, role').eq('community_slug', slug).neq('role', 'revoked'))),
     saveTeam: async (slug, id, role, actor) => check(await db.from('community_staff').upsert({ community_slug: slug, user_id: id, role, updated_by: actor }, { onConflict: 'community_slug,user_id' })),
     saveMember: async (slug, id, status, actor) => check(await db.from('community_memberships').update({ status, updated_by: actor }).eq('community_slug', slug).eq('user_id', id).select('user_id').maybeSingle()),
@@ -146,6 +176,21 @@ export function createAdminRouter({ store, isPlatformAdmin, missionPoints }) {
     if (permission && !permissions[permission]) fail(403, 'Sua função não permite esta ação.');
     return { slug, community, permissions, role };
   }
+  // O que esta conta pode administrar; o portal usa para mostrar só os painéis permitidos.
+  router.get('/admin/access', run(async (req, res) => {
+    const global = isPlatformAdmin(req.user);
+    const communities = (await store.managed(req.user, global)).map(c => ({ ...c, permissions: communityPermissions(c.role, global) }));
+    let events = [];
+    if (!global) {
+      try { events = await store.eventStaffOf(String(req.user.id)); } catch (error) { if (!(error instanceof AdminError)) throw error; }
+    }
+    const names = Object.fromEntries((await store.communities()).map(c => [c.slug, c.name]));
+    res.json({
+      platform: global,
+      communities,
+      events: events.filter(e => names[e.community_slug]).map(e => ({ slug: e.community_slug, name: names[e.community_slug], eventId: e.event_id, role: e.role })),
+    });
+  }));
   router.get('/admin/dashboard', run(async (req, res) => {
     platform(req.user);
     const [communities, stats, users, moderation, audit] = await Promise.all([store.communities(), store.stats(), store.users(String(req.query.q || '').slice(0, 100)), store.moderation(), store.audit()]);
@@ -165,11 +210,14 @@ export function createAdminRouter({ store, isPlatformAdmin, missionPoints }) {
   }));
   router.get('/communities/:slug/admin/dashboard', run(async (req, res) => {
     const ctx = await access(req);
-    const [stats, members, team, events, moderation, audit] = await Promise.all([
+    const [stats, members, team, events, moderation, audit, eventTeam] = await Promise.all([
       store.stats(ctx.slug), ctx.permissions.members || ctx.permissions.team ? store.members(ctx.slug) : [], store.team(ctx.slug), store.events(ctx.slug),
       ctx.permissions.moderation ? store.moderation(ctx.slug) : { submissions: [], gallery: [], letters: [] }, ctx.permissions.audit ? store.audit(ctx.slug) : [],
+      // Equipe de evento é opcional: se a tabela ainda não existe, o resto do painel continua funcionando.
+      store.eventTeam(ctx.slug).catch(error => { if (error instanceof AdminError) return null; throw error; }),
     ]);
-    res.json({ scope: 'community', ...ctx, stats, members, team, events, moderation, audit });
+    const builtinEvents = (ctx.community.events || []).map(e => ({ id: e.slug || e.id, title: e.title, status: e.status, path: e.path || null }));
+    res.json({ scope: 'community', ...ctx, stats, members, team, events, builtinEvents, eventTeam, moderation, audit });
   }));
   router.patch('/communities/:slug/admin/settings', run(async (req, res) => {
     const ctx = await access(req, 'settings');
@@ -187,6 +235,18 @@ export function createAdminRouter({ store, isPlatformAdmin, missionPoints }) {
     if (!await store.user(id)) fail(404, 'Usuário não encontrado.');
     if (!ctx.permissions.platform && (await store.membership(ctx.slug, id))?.status !== 'active') fail(400, 'O integrante precisa ser membro ativo desta comunidade.');
     await store.saveTeam(ctx.slug, id, role, String(req.user.id));
+    res.json({ ok: true });
+  }));
+  router.put('/communities/:slug/admin/events/:eventId/team/:userId', run(async (req, res) => {
+    const ctx = await access(req, 'team');
+    const eventId = String(req.params.eventId || '');
+    if (!validEventId(eventId) || !eventIdsOf(ctx.community, await store.events(ctx.slug)).has(eventId)) fail(404, 'Evento não encontrado nesta comunidade.');
+    const id = txt(req.params.userId, 'usuário', 128, 1);
+    const role = choice(req.body?.role, [...EVENT_ROLES, 'revoked']);
+    if (String(req.user.id) === id) fail(409, 'Peça a outro administrador para alterar a sua função.');
+    if (!await store.user(id)) fail(404, 'Usuário não encontrado.');
+    if (!ctx.permissions.platform && (await store.membership(ctx.slug, id))?.status !== 'active') fail(400, 'O integrante precisa ser membro ativo desta comunidade.');
+    await store.saveEventTeam(ctx.slug, eventId, id, role, String(req.user.id));
     res.json({ ok: true });
   }));
   router.patch('/communities/:slug/admin/members/:userId', run(async (req, res) => {

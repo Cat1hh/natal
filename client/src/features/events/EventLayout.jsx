@@ -92,6 +92,7 @@ export function EventLayout({
   commTag,
   communitySlug,
   isAdmin,
+  adminLevel,
   modal,
   setModal,
   burst,
@@ -173,7 +174,13 @@ export function EventLayout({
       <Prizes pz={pz} done={missionsDone} />
     </section>
   ) : activeTab === 'admin' && isAdmin ? (
-    <AdminPanel commName={commName} gallery={safeGallery} onReviewArt={onReviewArt} />
+    <AdminPanel
+      commName={commName}
+      communitySlug={safeSlug}
+      level={adminLevel}
+      gallery={safeGallery}
+      onReviewArt={onReviewArt}
+    />
   ) : activeTab === 'perfil' ? (
     <Profile me={me} communityMeta={activeMeta} onLogout={onLogout} />
   ) : (

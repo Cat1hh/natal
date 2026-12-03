@@ -11,7 +11,7 @@ import supabase from './db.js';
 import * as missionsMod from './missions.js';
 import { getFrontendEntry, normalizeAppPath } from './client/src/routes.js';
 import { MISSION_META, validateMissionAnswer } from './client/src/features/events/natal/adventScoring.js';
-import { createAdminRouter, createAdminStore } from './admin.js';
+import { NATAL_EVENT_ID, createAdminRouter, createAdminStore, resolveEventAccess } from './admin.js';
 
 const { PRIZES, MILESTONES } = missionsMod;
 
@@ -177,9 +177,40 @@ async function fetchAllCommunities() {
   if (!error && Array.isArray(data) && data.length > 0) {
     const map = {};
     for (const row of data) map[row.slug] = mapCommunityRow(row);
+    for (const ev of await fetchCreatedEvents()) {
+      const c = map[ev.community_slug];
+      if (c && !c.events.some((e) => e.id === ev.id || e.slug === ev.id)) c.events.push(mapCreatedEvent(ev));
+    }
     return map;
   }
   return FALLBACK_COMMUNITIES;
+}
+
+// Eventos criados pela equipe no painel da comunidade; rascunhos e arquivados não aparecem no site.
+const CREATED_EVENT_BADGES = { upcoming: 'EM BREVE', live: 'AO VIVO AGORA', ended: 'ENCERRADO' };
+async function fetchCreatedEvents() {
+  const { data, error } = await supabase
+    .from('community_events')
+    .select('community_slug, id, title, description, status, starts_at')
+    .in('status', Object.keys(CREATED_EVENT_BADGES))
+    .order('starts_at', { ascending: true });
+  return !error && Array.isArray(data) ? data : [];
+}
+function mapCreatedEvent(ev) {
+  const start = new Date(`${ev.starts_at}:00-03:00`);
+  const date = Number.isNaN(start.getTime())
+    ? ''
+    : new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: 'short', timeZone: 'America/Sao_Paulo' }).format(start);
+  return {
+    id: ev.id,
+    title: ev.title,
+    description: ev.description || '',
+    status: ev.status,
+    badge: CREATED_EVENT_BADGES[ev.status],
+    date,
+    isoDate: ev.starts_at,
+    cta: ev.status === 'upcoming' ? 'Avise-me' : 'Saiba mais',
+  };
 }
 
 const PORT = Number(getEnv('PORT', '3000')) || 3000;
@@ -608,11 +639,24 @@ async function adminCommunities() {
     : Object.values(FALLBACK_COMMUNITIES).map((c) => ({ ...c, ownerUserId: null }));
   return Object.fromEntries(rows.map((c) => [c.slug, c]));
 }
-app.use('/api', createAdminRouter({
-  store: createAdminStore(supabase, adminCommunities),
-  isPlatformAdmin: (user) => Boolean(user?.isAdmin),
-  missionPoints: MISSION_POINTS,
-}));
+const adminStore = createAdminStore(supabase, adminCommunities);
+const isPlatformAdmin = (user) => Boolean(user?.isAdmin);
+app.use('/api', createAdminRouter({ store: adminStore, isPlatformAdmin, missionPoints: MISSION_POINTS }));
+
+// Quem pode moderar o evento de Natal desta comunidade: Vulpora, equipe da comunidade ou equipe do evento.
+// O resultado fica guardado na requisição para não repetir consultas.
+function eventAccess(req, community) {
+  if (!req.user) return Promise.resolve(null);
+  const slug = normalizeSlug(community);
+  req.eventAccessCache ||= new Map();
+  if (!req.eventAccessCache.has(slug)) {
+    req.eventAccessCache.set(slug, resolveEventAccess({ store: adminStore, user: req.user, isPlatformAdmin, slug, eventId: NATAL_EVENT_ID }));
+  }
+  return req.eventAccessCache.get(slug);
+}
+const canModerate = async (req, community) => Boolean(await eventAccess(req, community));
+const requireModerator = run(async (req, res, next) =>
+  (await canModerate(req, getReqCommunity(req)) ? next() : res.status(403).json({ error: 'sem_permissao' })));
 
 /* ---------- Login com Discord (suporta /auth/* e /api/auth/*) ---------- */
 app.get(['/auth/discord', '/api/auth/discord'], (req, res) => {
@@ -1173,11 +1217,12 @@ app.get(
     }
 
     const ev = eventState();
-    const showPoints = Boolean(req.user.isAdmin || ev.finale);
-    const [s, done] = await Promise.all([
+    const [s, done, access] = await Promise.all([
       getUserStats(req.user.id, comm),
       getDoneDays(req.user.id, comm),
+      eventAccess(req, comm),
     ]);
+    const showPoints = Boolean(req.user.isAdmin || access || ev.finale);
     const provider = req.user.discord_id ? 'discord' : req.user.google_id ? 'google' : 'email';
 
     res.json({
@@ -1189,6 +1234,8 @@ app.get(
         avatar: avatarUrl(req.user),
         discord: { connected: Boolean(req.user.discord_id), id: req.user.discord_id },
         isAdmin: req.user.isAdmin,
+        canModerate: Boolean(access),
+        adminLevel: access?.level || null,
         community: comm,
         tag: meta.tag,
         communityName: meta.name,
@@ -1224,7 +1271,7 @@ app.get(
     const done = new Set(doneDays);
     (subRows || []).forEach((s) => subs.set(s.day, s.status));
 
-    const showPoints = Boolean(req.user?.isAdmin || ev.finale);
+    const showPoints = Boolean(req.user?.isAdmin || ev.finale || await canModerate(req, community));
     const missions = MISSIONS.map(([title, objective, points, verify], i) => {
       const day = i + 1;
       let status;
@@ -1319,7 +1366,7 @@ app.post(
     }
     const points = await giveCompletion(uid, day, community);
     const stats = await getUserStats(uid, community);
-    const showPoints = Boolean(req.user.isAdmin || ev.finale);
+    const showPoints = Boolean(req.user.isAdmin || ev.finale || await canModerate(req, community));
 
     res.json({
       status: 'done',
@@ -1484,7 +1531,7 @@ app.get(
       .order('id', { ascending: false })
       .limit(100);
 
-    if (req.user.isAdmin) {
+    if (await canModerate(req, community)) {
       query = query.in('status', ['approved', 'pending']);
     } else {
       query = query.or(`status.eq.approved,and(status.eq.pending,user_id.eq.${req.user.id})`);
@@ -1564,17 +1611,36 @@ app.post(
   })
 );
 
+// Itens de moderação: carrega a comunidade dona do item e confere se quem pede modera aquela comunidade.
+async function moderatedItem(req, res, table, columns) {
+  if (!/^\d+$/.test(String(req.params.id))) {
+    res.status(400).json({ error: 'id_invalido' });
+    return null;
+  }
+  const { data: item, error } = await supabase.from(table).select(columns).eq('id', Number(req.params.id)).maybeSingle();
+  if (error) throw error;
+  if (!item) {
+    res.status(404).json({ error: 'nao_encontrada' });
+    return null;
+  }
+  if (!(await canModerate(req, item.community || DEFAULT_COMMUNITY))) {
+    res.status(403).json({ error: 'sem_permissao' });
+    return null;
+  }
+  return item;
+}
+
 app.patch(
   '/api/gallery/:id',
   requireAuth,
-  requireAdmin,
   run(async (req, res) => {
-    const id = parseInt(req.params.id, 10);
     const { status } = req.body || {};
     if (!['approved', 'rejected'].includes(status)) {
       return res.status(400).json({ error: 'status_invalido' });
     }
-    const { error } = await supabase.from('gallery').update({ status }).eq('id', id);
+    const item = await moderatedItem(req, res, 'gallery', 'id, community');
+    if (!item) return;
+    const { error } = await supabase.from('gallery').update({ status }).eq('id', item.id);
     if (error) throw error;
     res.json({ ok: true });
   })
@@ -1584,7 +1650,7 @@ app.patch(
 app.get(
   '/api/admin/submissions',
   requireAuth,
-  requireAdmin,
+  requireModerator,
   run(async (req, res) => {
     const community = getReqCommunity(req);
     const status = req.query.status === 'rejected' ? 'rejected' : 'pending';
@@ -1614,19 +1680,23 @@ app.get(
 app.post(
   '/api/admin/submissions/:id/:action',
   requireAuth,
-  requireAdmin,
   run(async (req, res) => {
     const { action } = req.params;
     if (!['approve', 'reject'].includes(action)) return res.status(404).json({ error: 'acao_invalida' });
-    const id = parseInt(req.params.id, 10);
 
-    const { data: s } = await supabase.from('submissions').select('*').eq('id', id).maybeSingle();
-    if (!s || s.status !== 'pending') return res.status(404).json({ error: 'nao_encontrada' });
+    const s = await moderatedItem(req, res, 'submissions', '*');
+    if (!s) return;
+    if (s.status !== 'pending') return res.status(404).json({ error: 'nao_encontrada' });
 
-    await supabase
+    // Só troca se ainda estiver pendente: dois moderadores ao mesmo tempo não pontuam duas vezes.
+    const { data: changed, error } = await supabase
       .from('submissions')
       .update({ status: action === 'approve' ? 'approved' : 'rejected' })
-      .eq('id', s.id);
+      .eq('id', s.id)
+      .eq('status', 'pending')
+      .select('id');
+    if (error) throw error;
+    if (!changed?.length) return res.status(409).json({ error: 'ja_analisada' });
     if (action === 'approve') {
       await giveCompletion(s.user_id, s.day, s.community || DEFAULT_COMMUNITY);
     }
@@ -1637,10 +1707,10 @@ app.post(
 app.delete(
   '/api/admin/letters/:id',
   requireAuth,
-  requireAdmin,
   run(async (req, res) => {
-    const id = parseInt(req.params.id, 10);
-    const { data } = await supabase.from('letters').update({ hidden: true }).eq('id', id).select('id');
+    const letter = await moderatedItem(req, res, 'letters', 'id, community');
+    if (!letter) return;
+    const { data } = await supabase.from('letters').update({ hidden: true }).eq('id', letter.id).select('id');
     res.json({ ok: (data?.length || 0) > 0 });
   })
 );

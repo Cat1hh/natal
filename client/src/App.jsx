@@ -156,9 +156,11 @@ export default function App() {
     return () => removeEventListener('keydown', f);
   }, []);
 
+  // Quem modera este evento: Vulpora, equipe da comunidade ou equipe do próprio evento (decidido pelo servidor).
   const isAdmin = Boolean(
-    me?.user?.isAdmin || me?.user?.admin || me?.isAdmin || me?.user?.role === 'admin'
+    me?.user?.canModerate || me?.user?.isAdmin || me?.user?.admin || me?.isAdmin || me?.user?.role === 'admin'
   );
+  const adminLevel = me?.user?.adminLevel || (me?.user?.isAdmin ? 'platform' : null);
 
   const complete = async (day, proof) => {
     try {
@@ -336,6 +338,7 @@ export default function App() {
         commTag={commTag}
         communitySlug={communitySlug}
         isAdmin={isAdmin}
+        adminLevel={adminLevel}
         modal={modal}
         setModal={setModal}
         burst={burst}

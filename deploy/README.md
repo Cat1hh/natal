@@ -26,7 +26,7 @@ Uploads são independentes do banco. A galeria continua usando Supabase Storage 
 ## Esquema e permissões
 
 - `sql/000_core.sql`: usuários, sessões, comunidades, membros, conclusões, provas, cartinhas, leituras e galeria.
-- `sql/001_admin.sql`: equipe por comunidade, eventos, auditoria e moderação transacional.
+- `sql/001_admin.sql`: equipe por comunidade, equipe por evento (`event_staff`), eventos, auditoria e moderação transacional. Ordem de acesso: administração Vulpora (`ADMIN_IDS`/`ADMIN_EMAILS`) > equipe da comunidade (proprietário, administrador, editor, moderador) > equipe do evento (modera só aquele evento).
 - `sql/002_postgrest.sql`: login de conexão sem acesso direto às tabelas e papel de serviço permitido somente com JWT válido. Nenhum papel anônimo é configurado.
 
 A autorização de administradores da plataforma continua no backend, com `ADMIN_IDS` / `ADMIN_EMAILS`. O esquema não concede acesso administrativo a todos os usuários.

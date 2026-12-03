@@ -2036,6 +2036,18 @@ html:not([data-screen="event"]) .community-shell[data-community="kingdom"] {
   font-size: 14px;
 }
 
+/* Seletores dos formulários em linha do painel da comunidade (equipe, equipe do evento, situação). */
+.content-panel .cadm-select {
+  flex: 1 1 140px;
+  min-width: 0;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(216, 166, 255, 0.22);
+  background: rgba(10, 5, 22, 0.72);
+  color: #fff;
+  font-size: 13px;
+}
+
 .hide-on-mobile { display: flex; }
 .hide-on-desktop { display: none !important; }
 
