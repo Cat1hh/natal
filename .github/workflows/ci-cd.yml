@@ -114,8 +114,9 @@ jobs:
         run: |
           set -euo pipefail
           deploy_tag="dokploy-${GITHUB_SHA}"
-          existing_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${deploy_tag}" --jq '.object.sha' 2>/dev/null || true)"
-          if [[ -n "$existing_sha" ]]; then
+          # Usa o código de saída do gh (não o stdout): num 404 o gh ainda imprime o
+          # corpo do erro, então capturar a saída daria um existing_sha falso não-vazio.
+          if existing_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${deploy_tag}" --jq '.object.sha' 2>/dev/null)"; then
             [[ "$existing_sha" == "$GITHUB_SHA" ]] || { echo 'A tag existente aponta para outro commit.' >&2; exit 1; }
           else
             gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" -f "ref=refs/tags/${deploy_tag}" -f "sha=${GITHUB_SHA}" >/dev/null
