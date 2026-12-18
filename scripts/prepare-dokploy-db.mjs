@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const files = ['000_core.sql', '001_admin.sql', '002_postgrest.sql'];
+const files = ['000_core.sql', '001_admin.sql', '002_postgrest.sql', '003_gallery_blob.sql'];
 const sql = (await Promise.all(files.map(f => readFile(resolve(root, 'sql', f), 'utf8')))).join('\n');
 const payload = Buffer.from(sql).toString('base64');
 const dockerfile = await readFile(resolve(root, 'deploy/Postgres.Dockerfile'), 'utf8');

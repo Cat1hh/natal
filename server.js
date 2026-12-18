@@ -318,7 +318,7 @@ function verifyPassword(password, stored) {
   }
 }
 
-const MAX_UPLOAD_BYTES = 3 * 1024 * 1024;
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 // O tipo declarado no data URL vem do cliente; a assinatura dos bytes confirma que é mesmo uma imagem.
 function imageMatchesType(buffer, contentType) {
   const head = buffer.subarray(0, 12);
@@ -569,7 +569,8 @@ app.use(
     },
   })
 );
-app.use(express.json({ limit: '4mb' }));
+// 8mb cobre uma imagem de até 5 MB (MAX_UPLOAD_BYTES) em base64 (~+33%) mais o JSON.
+app.use(express.json({ limit: '8mb' }));
 app.use(cookieParser());
 
 app.use((req, res, next) => {
@@ -1546,7 +1547,8 @@ app.get(
       authorName: g.author_name,
       title: g.title,
       message: g.message,
-      imageUrl: g.image_url,
+      // Rows novas servem a imagem pela rota; rows antigas mantêm a URL do Storage.
+      imageUrl: g.image_url || `/api/gallery/${g.id}/image`,
       status: g.status,
       createdAt: g.created_at,
     }));
@@ -1572,26 +1574,14 @@ app.post(
       return res.status(400).json({ error: 'imagem_invalida', message: 'Selecione uma imagem válida (PNG, JPG ou WEBP).' });
     }
 
-    if (!getEnv('SUPABASE_URL') || !getEnv('SUPABASE_SERVICE_ROLE_KEY')) {
-      return res.status(503).json({ error: 'storage_nao_configurado', message: 'O armazenamento de imagens ainda não foi configurado.' });
-    }
-
     const contentType = match[1];
-    const ext = contentType.split('/')[1] === 'jpeg' ? 'jpg' : contentType.split('/')[1];
     const buffer = Buffer.from(match[2], 'base64');
     if (!buffer.length || buffer.length > MAX_UPLOAD_BYTES || !imageMatchesType(buffer, contentType)) {
-      return res.status(400).json({ error: 'imagem_invalida', message: 'A imagem precisa ser PNG, JPG, WEBP ou GIF de até 3 MB.' });
-    }
-    const filePath = `${community}/${req.user.id}/${Date.now()}-${randomBytes(4).toString('hex')}.${ext}`;
-
-    const { error: upErr } = await supabase.storage
-      .from('gallery')
-      .upload(filePath, buffer, { contentType, upsert: false });
-    if (upErr) {
-      return res.status(500).json({ error: 'erro_upload', message: 'Falha ao salvar imagem no Storage do Supabase.' });
+      return res.status(400).json({ error: 'imagem_invalida', message: 'A imagem precisa ser PNG, JPG, WEBP ou GIF de até 5 MB.' });
     }
 
-    const { data: pub } = supabase.storage.from('gallery').getPublicUrl(filePath);
+    // A imagem fica no próprio banco (coluna image_data em base64). A URL pública
+    // é a rota /api/gallery/:id/image, servida pelo backend com as regras de visibilidade.
     const { data: item, error: insErr } = await supabase
       .from('gallery')
       .insert({
@@ -1599,7 +1589,9 @@ app.post(
         author_name: req.user.username,
         title,
         message,
-        image_url: pub.publicUrl,
+        image_url: null,
+        image_data: buffer.toString('base64'),
+        image_type: contentType,
         status: 'pending',
         community,
       })
@@ -1608,6 +1600,36 @@ app.post(
     if (insErr) throw insErr;
 
     res.status(201).json({ item });
+  })
+);
+
+// Serve a imagem guardada no banco. Visível a todos se aprovada; pendente/rejeitada só
+// para o autor ou para quem modera a comunidade dona do item.
+app.get(
+  '/api/gallery/:id/image',
+  requireAuth,
+  run(async (req, res) => {
+    if (!/^\d+$/.test(String(req.params.id))) {
+      return res.status(400).json({ error: 'id_invalido' });
+    }
+    const { data: g, error } = await supabase
+      .from('gallery')
+      .select('user_id, status, community, image_data, image_type')
+      .eq('id', Number(req.params.id))
+      .maybeSingle();
+    if (error) throw error;
+    if (!g || !g.image_data) {
+      return res.status(404).json({ error: 'nao_encontrada' });
+    }
+    const isOwner = String(g.user_id) === String(req.user.id);
+    if (g.status !== 'approved' && !isOwner && !(await canModerate(req, g.community || DEFAULT_COMMUNITY))) {
+      return res.status(403).json({ error: 'sem_permissao' });
+    }
+    const buffer = Buffer.from(g.image_data, 'base64');
+    res.setHeader('Content-Type', g.image_type || 'application/octet-stream');
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.setHeader('Content-Length', buffer.length);
+    res.end(buffer);
   })
 );
 
