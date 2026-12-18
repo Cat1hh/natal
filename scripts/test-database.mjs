@@ -21,7 +21,7 @@ try {
     try { docker(['exec', '-e', `PGPASSWORD=${password}`, pg, 'psql', '-h', '127.0.0.1', '-U', 'vulpora_owner', '-d', 'vulpora_natal', '-v', 'ON_ERROR_STOP=1', '-c', 'SELECT 1']); break; }
     catch { if (i === 59) throw new Error('PostgreSQL não ficou pronto'); await sleep(500); }
   }
-  const files = ['000_core.sql', '001_admin.sql', '002_postgrest.sql'];
+  const files = ['000_core.sql', '001_admin.sql', '002_postgrest.sql', '003_gallery_blob.sql'];
   const sql = (await Promise.all(files.map(f => readFile(new URL(`../sql/${f}`, import.meta.url), 'utf8')))).join('\n');
   const psql = input => docker(['exec', '-i', '-e', `NATAL_API_PASSWORD=${password}`, pg, 'psql', '-q', '-U', 'vulpora_owner', '-d', 'vulpora_natal', '-v', 'ON_ERROR_STOP=1'], { input });
   psql(sql);
